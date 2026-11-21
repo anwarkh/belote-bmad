@@ -1,0 +1,11 @@
+.git
+.idea
+.claude
+_bmad
+_bmad-output
+*.iml
+deploy
+**/node_modules
+**/dist
+**/target
+server/src/main/resources/static

@@ -1,0 +1,33 @@
+# Local stack: docker compose -f deploy/compose.yaml up --build, then open https://localhost/
+# Configuration only through ADMIN_SECRET, DB_PATH, PUBLIC_HOST (read from the shell environment).
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      DB_PATH: /data/belote.db
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      ADMIN_SECRET: ${ADMIN_SECRET:-}
+    volumes:
+      - data:/data
+
+  caddy:
+    image: caddy:2.11
+    depends_on:
+      - app
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:
