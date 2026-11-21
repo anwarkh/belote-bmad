@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Validation PRD : Belote contrée</title>
+<style>
+  :root {
+    --bg: #fafaf9; --surface: #ffffff; --border: #e7e5e4; --text: #1c1917; --muted: #78716c;
+    --verdict-strong: #16a34a; --verdict-adequate: #65a30d; --verdict-thin: #d97706; --verdict-broken: #dc2626;
+    --sev-low: #64748b; --sev-medium: #ca8a04; --sev-high: #ea580c; --sev-critical: #dc2626;
+    --grade-exc: #16a34a; --grade-good: #65a30d; --grade-fair: #d97706; --grade-poor: #dc2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; font-size: 15px; }
+  .container { max-width: 960px; margin: 0 auto; padding: 32px 24px 64px; }
+  header.report-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 24px; flex-wrap: wrap; }
+  .title h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .title .subtitle { color: var(--muted); font-size: 13px; margin-top: 4px; font-family: ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; }
+  .grade { padding: 10px 18px; border-radius: 8px; font-weight: 600; color: white; font-size: 15px; white-space: nowrap; }
+  .grade-excellent { background: var(--grade-exc); } .grade-good { background: var(--grade-good); } .grade-fair { background: var(--grade-fair); } .grade-poor { background: var(--grade-poor); }
+  .synthesis { background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--muted); border-radius: 8px; padding: 18px 22px; margin-bottom: 24px; font-size: 15.5px; }
+  .synthesis p { margin: 0 0 10px; } .synthesis p:last-child { margin-bottom: 0; }
+  .dimension-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 24px; }
+  .dim-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .dim-card .dim-name { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  .dim-card .dim-verdict { font-size: 14px; font-weight: 600; }
+  section.dimension, section.reviewer-section { margin-bottom: 14px; }
+  section.dimension details, section.reviewer-section details { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  section summary { padding: 14px 20px; cursor: pointer; user-select: none; list-style: none; display: flex; align-items: center; gap: 12px; }
+  section summary::-webkit-details-marker { display: none; }
+  section summary::before { content: "▸"; display: inline-block; color: var(--muted); transition: transform 0.15s ease; }
+  section details[open] summary::before { transform: rotate(90deg); }
+  section summary h2 { display: inline; margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.005em; flex: 1; }
+  .verdict-pill { font-size: 11px; padding: 3px 10px; border-radius: 999px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: white; }
+  .verdict-strong { background: var(--verdict-strong); } .verdict-adequate { background: var(--verdict-adequate); } .verdict-thin { background: var(--verdict-thin); } .verdict-broken { background: var(--verdict-broken); }
+  .dim-body { padding: 4px 20px 18px; }
+  .dim-judgment { color: var(--text); font-size: 14.5px; } .dim-judgment p { margin: 0 0 10px; }
+  .findings-list { padding: 0 20px 4px; }
+  article.finding { padding: 14px 0; border-top: 1px solid var(--border); }
+  article.finding:first-child { border-top: none; }
+  article.finding header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+  .badge { font-size: 10.5px; padding: 3px 8px; border-radius: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; line-height: 1.4; }
+  .badge-sev-low { background: rgba(100,116,139,0.12); color: var(--sev-low); } .badge-sev-medium { background: rgba(202,138,4,0.14); color: var(--sev-medium); } .badge-sev-high { background: rgba(234,88,12,0.14); color: var(--sev-high); } .badge-sev-critical { background: rgba(220,38,38,0.14); color: var(--sev-critical); }
+  .finding-title { margin: 0; font-size: 15px; font-weight: 500; flex: 1; min-width: 200px; }
+  .finding-location { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; color: var(--muted); }
+  .finding-note, .finding-fix { margin-top: 6px; font-size: 14px; }
+  .finding-fix strong { color: var(--muted); font-weight: 500; }
+  .mechanical { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; margin-top: 24px; font-size: 14px; }
+  .mechanical h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .mechanical ul { margin: 0; padding-left: 20px; } .mechanical li { margin-bottom: 4px; }
+  footer.report-footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  footer .meta { display: flex; gap: 24px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<div class="container">
+
+<header class="report-header">
+  <div class="title">
+    <h1>PRD : Belote contrée en ligne — Rapport de validation</h1>
+    <div class="subtitle">_bmad-output/initiative-belote/prd-belote-contree/prd-belote-contree.md</div>
+  </div>
+  <div class="grade grade-fair">Moyen (Fair)</div>
+</header>
+
+<div class="synthesis">
+  <p>Le PRD est court et franc. Ses arbitrages sont pris à l'avance (plan de coupe ordonné, règles maison explicites, hors-périmètre net), et il n'y a aucun remplissage. Pour un projet de cette taille, la forme est la bonne. Deux zones posent problème. Le moteur de jeu laisse des trous qu'un développeur devra combler en devinant : la fin des enchères, la surcoupe et la sous-coupe, la priorité entre les lignes du barème. La gestion des absences (§2.4) se contredit : un joueur inactif ou un remplaçant introuvable bloque la table indéfiniment, à l'inverse du principe « La partie ne s'arrête jamais toute seule ». Enfin, les critères de succès exigent des FR que le plan de coupe autorise à supprimer.</p>
+  <p>Note : 5 constats élevés, 11 moyens, 9 faibles, aucun critique. Aucun relecteur supplémentaire n'a été lancé (projet solo de loisir). Les constats élevés sont tous localisés et se corrigent en quelques lignes. Le PRD est donc proche d'être prêt pour l'architecture et les stories.</p>
+</div>
+
+<div class="dimension-summary">
+  <div class="dim-card"><div class="dim-name">Décision</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+  <div class="dim-card"><div class="dim-name">Substance plutôt que façade</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+  <div class="dim-card"><div class="dim-name">Cohérence stratégique</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+  <div class="dim-card"><div class="dim-name">Définition du terminé</div><div class="dim-verdict" style="color: var(--verdict-thin)">thin</div></div>
+  <div class="dim-card"><div class="dim-name">Honnêteté du périmètre</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+  <div class="dim-card"><div class="dim-name">Utilisabilité en aval</div><div class="dim-verdict" style="color: var(--verdict-adequate)">adequate</div></div>
+  <div class="dim-card"><div class="dim-name">Adéquation de la forme</div><div class="dim-verdict" style="color: var(--verdict-strong)">strong</div></div>
+</div>
+
+<section class="dimension"><details>
+  <summary><h2>Décision</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>Les décisions sont présentées comme des décisions : plan de coupe ordonné, hors-périmètre qui nomme les variantes exclues, règles maison posées sans détour, et un <code>[OPEN]</code> réellement ouvert avec responsable et échéance.</p>
+    <p>Point faible : une règle maison du barème a des effets lourds sur la stratégie, et le PRD ne la reconnaît pas comme un choix.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Le barème retire tout intérêt à enchérir haut</h3><span class="finding-location">§2.3, FR-14</span></header>
+      <div class="finding-note">Le preneur marque « ses points arrondis », pas la valeur annoncée. Un 160 réussi rapporte autant qu'un 90 réussi avec les mêmes plis. Le contré et le surcontré sont fixes (320 et 640). Les joueurs de coinche le remarqueront tout de suite.</div>
+      <div class="finding-fix"><strong>Correction :</strong> confirmer que c'est voulu (« la valeur du contrat ne fixe que le seuil de réussite ») ou ajouter la valeur du contrat aux points marqués.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">La contrainte de réutilisation pour le natif n'a pas de limite</h3><span class="finding-location">§4</span></header>
+      <div class="finding-note">« réutiliser le plus possible de code » peut orienter toute l'architecture sans aucun critère.</div>
+      <div class="finding-fix"><strong>Correction :</strong> « ne pas bloquer, sans y investir de temps », ou la renvoyer à l'architecture comme simple préférence.</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details>
+  <summary><h2>Substance plutôt que façade</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>Il n'y a ni persona décoratif, ni vision interchangeable. La vision oriente des FR concrètes (chrono, revanche, série). La plupart des NFR sont chiffrées.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Il reste des NFR formulées par adjectifs</h3><span class="finding-location">NFR-5, NFR-10</span></header>
+      <div class="finding-note">« versions récentes », « quelques euros par mois ».</div>
+      <div class="finding-fix"><strong>Correction :</strong> « les deux dernières versions majeures », « ≤ 10 €/mois ».</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details>
+  <summary><h2>Cohérence stratégique</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>La thèse est nette : une partie à quatre fluide, sans attente, qui entretient la rivalité. Les FR et le plan de coupe la suivent, et le compteur FR-45 mesure l'abandon. Mais l'un des quatre principes est contredit par les FR mêmes qui devaient l'appliquer.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-high">high</span><h3 class="finding-title">La pause sans fin contredit le principe directeur</h3><span class="finding-location">§1, FR-24, FR-27, §5, §7</span></header>
+      <div class="finding-note">FR-24 : pause « jusqu'à son arrivée ». FR-27 exige l'accord des trois restants. Les bots sont hors périmètre, et le lobby sera souvent vide. Le cas le plus probable est donc une table figée, sans limite de durée et sans sortie.</div>
+      <div class="finding-fix"><strong>Correction :</strong> une durée maximale de pause, ou une règle de décision (majorité, ou chacun peut quitter sans bloquer). Autre option : restreindre le principe au chrono.</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details open>
+  <summary><h2>Définition du terminé</h2><span class="verdict-pill verdict-thin">thin</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>Beaucoup de FR sont testables telles quelles (FR-12, FR-14, FR-18 à FR-20, FR-44). Mais le moteur de jeu, qui ne sera « jamais coupé » et que le serveur doit arbitrer, a plusieurs trous de règles, et la machine d'état des absences se contredit. C'est la dimension la plus faible du PRD, et c'est celle que l'écriture des stories sollicitera le plus.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Inactivité, pause et blocage se contredisent</h3><span class="finding-location">FR-21, FR-23, FR-24</span></header>
+      <div class="finding-note">Un joueur inactif est traité comme déconnecté : pause, et pas de jeu automatique. Il bloque donc davantage la table qu'en l'absence de FR-21. « S'il joue de nouveau » n'a pas de sens si la partie est en pause.</div>
+      <div class="finding-fix"><strong>Correction :</strong> le serveur continue de jouer pour lui au chrono et la table peut inviter un remplaçant sans pause. Ou bien : pause de 20 s puis remplacement, avec un bouton « Je suis là ».</div></article>
+    <article class="finding"><header><span class="badge badge-sev-high">high</span><h3 class="finding-title">La fin des enchères n'est pas définie</h3><span class="finding-location">FR-3 à FR-6</span></header>
+      <div class="finding-note">Seul le cas des quatre passes est traité. Plusieurs points manquent : trois passes consécutives après une annonce ? un joueur qui a passé peut-il reparler ? le surcontre clôt-il les enchères ? qui peut contrer, et quand ? le partenaire du contreur peut-il encore parler ?</div>
+      <div class="finding-fix"><strong>Correction :</strong> une FR « Clôture des enchères » qui couvre ces cinq points.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-high">high</span><h3 class="finding-title">La surcoupe et la sous-coupe ne sont pas précisées</h3><span class="finding-location">FR-8, FR-9</span></header>
+      <div class="finding-note">Doit-on surcouper un adversaire ? Sous-couper (« pisser ») si l'on ne peut pas surcouper ? L'exception « partenaire maître » s'applique-t-elle à l'atout ? FR-10 dépend entièrement de ces réponses.</div>
+      <div class="finding-fix"><strong>Correction :</strong> énoncer les quatre cas (atout demandé, couleur coupée par un adversaire, couleur coupée par le partenaire, impossible de surcouper).</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">FR-4 contredit FR-5</h3><span class="finding-location">FR-4, FR-5</span></header>
+      <div class="finding-note">Le capot s'annonce « à tout moment », mais après un contre il ne reste que surcontrer ou passer.</div>
+      <div class="finding-fix"><strong>Correction :</strong> « à tout moment avant un contre ».</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Cas limites du barème sans règle de priorité</h3><span class="finding-location">FR-13, FR-14, FR-15</span></header>
+      <div class="finding-note">(a) La réussite d'un capot annoncé n'est pas définie. (b) Un contré, ou un contrat simple, qui fait tous les plis : on applique quelle ligne ? (c) La belote de la défense n'est pas traitée quand la défense marque 0, ni pour un capot chuté.</div>
+      <div class="finding-fix"><strong>Correction :</strong> une règle de priorité entre les lignes, et une note « belote de la défense » pour chaque ligne.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">La belote est incompatible avec le jeu automatique</h3><span class="finding-location">FR-11, FR-19, FR-20</span></header>
+      <div class="finding-note">Quand la carte est jouée automatiquement, le joueur n'a jamais le temps de déclarer, et la belote est perdue. Le moment exact de la déclaration n'est pas dit non plus.</div>
+      <div class="finding-fix"><strong>Correction :</strong> déclaration automatique dans ces cas, ou possible dès la donne, et préciser le moment exact du clic.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">La détection de déconnexion côté serveur n'est pas définie</h3><span class="finding-location">FR-22, FR-23</span></header>
+      <div class="finding-note">Seul un seuil client est donné (NFR-2). On ne sait pas non plus si la pause vaut quand ce n'est pas le tour du joueur déconnecté.</div>
+      <div class="finding-fix"><strong>Correction :</strong> un seuil serveur de N s, et la portée de la pause.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Les sièges ne peuvent pas être échangés à quatre</h3><span class="finding-location">FR-36, FR-37</span></header>
+      <div class="finding-note">La partie démarre dès que 4 sièges sont occupés, donc on ne peut plus composer les équipes.</div>
+      <div class="finding-fix"><strong>Correction :</strong> un bouton « Prêt », ou assumer que les équipes se forment dans l'ordre d'arrivée.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Le cycle de vie d'une table n'est pas défini</h3><span class="finding-location">FR-34, FR-40, FR-41</span></header>
+      <div class="finding-note">On ne sait pas quand une table disparaît, alors que la série en dépend.</div>
+      <div class="finding-fix"><strong>Correction :</strong> une FR « Une table disparaît quand… ».</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">Des NFR ne sont pas mesurables</h3><span class="finding-location">NFR-1, NFR-4</span></header>
+      <div class="finding-note">« En temps normal […] 500 ms » ne précise ni percentile ni conditions, et « jouable sur téléphone » n'a pas de critère.</div>
+      <div class="finding-fix"><strong>Correction :</strong> « p95 &lt; 500 ms côté client », « sans zoom ni défilement horizontal dès 360 px ».</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Revanche et invitation n'ont pas de délai</h3><span class="finding-location">FR-35, FR-39</span></header>
+      <div class="finding-note">Un joueur qui ne répond pas bloque la table.</div>
+      <div class="finding-fix"><strong>Correction :</strong> un délai d'expiration.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">La distribution est incomplète</h3><span class="finding-location">FR-2</span></header>
+      <div class="finding-note">Sens de rotation, premier donneur et mode de mélange non précisés.</div>
+      <div class="finding-fix"><strong>Correction :</strong> une phrase dans FR-2.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">La fin de partie à 1000 est ambiguë</h3><span class="finding-location">FR-16</span></header>
+      <div class="finding-note">« se gagne à 1000 » et « dépassent 1000 » ne disent pas la même chose.</div>
+      <div class="finding-fix"><strong>Correction :</strong> « atteint ou dépasse ».</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Le mécanisme d'abandon reste flou</h3><span class="finding-location">FR-27</span></header>
+      <div class="finding-note">Le vote est-il unanime ? Quel effet sur la série ?</div>
+      <div class="finding-fix"><strong>Correction :</strong> préciser le vote et l'effet sur la série.</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details>
+  <summary><h2>Honnêteté du périmètre</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>Le plan de coupe est un vrai point fort, avec des dépendances presque toutes cohérentes. Le hors-périmètre est explicite, et les hypothèses sont marquées sur place. En revanche, les critères de succès ne tiennent pas compte du plan de coupe, et l'état final après coupes n'est pas décrit.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-high">high</span><h3 class="finding-title">Les critères de succès contredisent le plan de coupe</h3><span class="finding-location">§6, §5 points 5 et 7</span></header>
+      <div class="finding-note">§6 exige que FR-22 à FR-26 fonctionnent, mais le plan de coupe les supprime toutes. Si l'on coupe, le MVP échoue à ses propres critères.</div>
+      <div class="finding-fix"><strong>Correction :</strong> un critère conditionnel (« sauf FR coupées selon §5 »), ou un socle non coupable (FR-23, FR-25).</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">L'état final après coupes est flou</h3><span class="finding-location">§5 points 4, 5 et 7, FR-29</span></header>
+      <div class="finding-note">Après les coupes, un joueur inactif bloque la table, l'annulation n'a ni délai ni déclencheur, et le sort du rechargement de page est inconnu.</div>
+      <div class="finding-fix"><strong>Correction :</strong> décrire en 3 lignes le comportement minimal qui reste quand tout est coupé.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">La validation en solo est incompatible avec « conditions réelles »</h3><span class="finding-location">§6, NFR-1, §7</span></header>
+      <div class="finding-note">Le critère exige le wifi et la 4G réelles, alors que la validation se fait seul avec des robots.</div>
+      <div class="finding-fix"><strong>Correction :</strong> « vérifié avec un réseau 4G simulé », ou critère non bloquant.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-medium">medium</span><h3 class="finding-title">La persistance du compteur n'est pas précisée</h3><span class="finding-location">FR-45, FR-30, §6</span></header>
+      <div class="finding-note">C'est le seul indicateur prévu après le lancement. Survit-il à un redéploiement ?</div>
+      <div class="finding-fix"><strong>Correction :</strong> un compteur persistant, ou une remise à zéro assumée.</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Les outils de test n'ont pas de place dans le plan de coupe</h3><span class="finding-location">FR-42 à FR-44, §5</span></header>
+      <div class="finding-note">Ils servent de base à toute la validation, mais le plan de coupe ne les mentionne pas.</div>
+      <div class="finding-fix"><strong>Correction :</strong> les ajouter à « On ne coupe jamais ».</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details>
+  <summary><h2>Utilisabilité en aval</h2><span class="verdict-pill verdict-adequate">adequate</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>Les identifiants sont uniques et continus, et tous les renvois aboutissent. Il n'y a pas de glossaire : une demi-page de termes éviterait les dérives de vocabulaire.</p>
+  </div></div>
+  <div class="findings-list">
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">Il n'y a pas de glossaire, et le vocabulaire dérive</h3><span class="finding-location">§1, FR-5, FR-15, FR-21, FR-38, FR-40</span></header>
+      <div class="finding-note">« score de la soirée » et « score de la série » désignent la même chose. « Absent » recouvre « inactif » et « déconnecté ». « Preneur » et « défense » ne sont pas définis.</div>
+      <div class="finding-fix"><strong>Correction :</strong> un mini-glossaire (preneur, défense, contrat, série, table, inactif, déconnecté, absent).</div></article>
+    <article class="finding"><header><span class="badge badge-sev-low">low</span><h3 class="finding-title">NFR-11 contredit FR-29 dans sa formulation</h3><span class="finding-location">NFR-11, FR-29</span></header>
+      <div class="finding-note">« disparaissent avec la session » contre « le navigateur garde le pseudo ».</div>
+      <div class="finding-fix"><strong>Correction :</strong> rien côté serveur, le pseudo reste en local dans le navigateur.</div></article>
+  </div>
+</details></section>
+
+<section class="dimension"><details>
+  <summary><h2>Adéquation de la forme</h2><span class="verdict-pill verdict-strong">strong</span></summary>
+  <div class="dim-body"><div class="dim-judgment">
+    <p>La forme convient à un projet solo de loisir. Seule suggestion : décrire §2.4 et la fin des enchères comme une petite machine d'état (état / événement / effet), car la prose y cache justement les contradictions.</p>
+  </div></div>
+</details></section>
+
+<div class="mechanical">
+  <h3>Notes mécaniques</h3>
+  <ul>
+    <li>L'ordre des identifiants ne suit pas celui du document (§2.1 commence par FR-28). C'est acceptable si c'est voulu.</li>
+    <li>Il n'y a pas d'index des 4 <code>[ASSUMPTION]</code> et du <code>[OPEN]</code>.</li>
+    <li>Redondance : le contre et le surcontre font déjà partie de FR-1 à FR-17.</li>
+    <li>FR-28 : le pseudo d'un joueur déconnecté reste-t-il réservé pendant la pause ?</li>
+    <li>Toutes les sections attendues pour ce niveau d'enjeu sont présentes.</li>
+  </ul>
+</div>
+
+<footer class="report-footer"><div class="meta">
+  <span>Grille : C:\Users\kharr\.agents\skills\bmad-prd\assets\prd-validation-checklist.md</span>
+  <span>Revue : review-rubric.md</span>
+  <span>Généré : 2026-11-21</span>
+</div></footer>
+</div>
+</body>
+</html>

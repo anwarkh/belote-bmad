@@ -1,0 +1,90 @@
+# Découpage de l'epic 1, Socle technique en production, dans l'ordre de build.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Choisir et réserver l'hébergeur et le domaine"
+description = "L'auteur choisit un VPS et un domaine qui tiennent dans 10 €/mois avec 2 Go de RAM au moins (Q-1). Il les réserve, installe Docker et fait pointer le DNS vers le VPS."
+verify = "`ssh` sur le VPS répond, `docker compose version` y affiche v5, `dig PUBLIC_HOST` renvoie l'IP du VPS, et le coût mensuel total relevé est de 10 € au plus."
+covers = ["E3"]
+after = []
+hitl = true
+risk = "medium"
+unknown = "Q-1 : quelle offre tient dans 10 €/mois, domaine compris, avec au moins 2 Go de RAM ?"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Tracer bullet local : une page connectée par WebSocket"
+description = "Pose le monorepo du Structural Seed (server Spring Boot, client React et Vite, protocol/fixtures, deploy). Un Dockerfile multi-stage et `deploy/compose.yaml`, avec Caddy sur localhost, servent la page et `/health`, avec le repli SPA, et montent le volume `/data` (`DB_PATH`). La page envoie `hello`, reçoit `welcome` et affiche « connecté ». Cette connexion provisoire sera remplacée par `connection.ts` (entrée 6). Pose le contrat de connexion que partagent les entrées 5 et 6 : fixtures `hello` (pseudo, jeton facultatif, `watchSeats`), `welcome` (jeton), `ping` et `rejected`. Les journaux sont en JSON sur la sortie standard."
+verify = "`docker compose up`, puis `https://localhost/` et `https://localhost/t/abc` affichent « connecté », `/health` répond 200, et les fixtures `hello`, `welcome`, `ping` et `rejected` passent les tests Java et TypeScript dans le build de l'image."
+covers = ["E1", "E4"]
+after = []
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Déploiement en production par deploy.sh"
+description = "Écrit `deploy/deploy.sh`, le Caddyfile de production (TLS automatique sur `PUBLIC_HOST`, `stream_close_delay`) et la documentation pas à pas. Pose `restart: unless-stopped`, le healthcheck, la rotation des journaux et l'arrêt en 10 s (`stop_grace_period`). La configuration passe uniquement par les variables d'environnement."
+verify = "Sur le VPS de l'entrée 1, la procédure documentée met en ligne `https://PUBLIC_HOST`, qui affiche « connecté » en WSS. Un second lancement redéploie sans perdre le contenu de `/data`. `docker history` et l'inspection de l'image ne montrent ni secret ni réglage propre à l'hébergeur."
+covers = ["E2", "E3", "E4"]
+after = [1, 2]
+hitl = true
+risk = "high"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Socle applicatif : couches, Actor<M> et Timing"
+description = "Crée les paquets `belote.domain`, `belote.app` et `belote.adapters.*`, avec un test qui échoue si une dépendance va vers l'extérieur. Reprend le stub de l'entrée 2 et déplace `/health` dans `adapters.http`. Ajoute `Actor<M>` (file, fil virtuel, `tell`), le planificateur partagé qui ne fait que des `tell` avec jeton `(version, type)`, `Timing` et le port `Clock`."
+verify = "Les tests JUnit montrent qu'un acteur traite ses messages un par un dans l'ordre, qu'un minuteur dont la version a changé est ignoré, et que le test de couches échoue sur une dépendance interdite."
+covers = ["E5"]
+after = [2]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "WebSocket serveur : sessions et présence"
+description = "Ajoute `adapters.ws`, qui reprend le `hello` et le `welcome` de l'entrée 2 selon leurs fixtures : `hello` avec un pseudo émet le `sessionToken` (AD-7), ou reconnaît un jeton connu, avec les `watchSeats`. Un pseudo déjà réservé reçoit `rejected PSEUDO_TAKEN`. Le `LobbyActor` possède les sessions, l'unicité des pseudos et leur expiration à 60 s. L'adaptateur gère le ping toutes les 1 s, `ConnectionLost` après 4 s de silence ou à la fermeture, `ConnectionRestored` à la reconnexion, le décorateur d'envoi concurrent, le contrôle d'`Origin` et le refus au-delà de 4 Ko. Tout nouveau message a d'abord sa fixture."
+verify = "Des tests d'intégration WebSocket montrent qu'un `hello` avec pseudo et sans jeton en reçoit un, qu'un `hello` avec ce jeton retrouve la même session, qu'un second `hello` avec le même pseudo reçoit `PSEUDO_TAKEN`, que 4 s de silence produisent `ConnectionLost`, qu'une session libre hors ligne expire après `SESSION_TTL_MS` sur une `Clock` simulée, qu'aucun journal ne contient de jeton ni de pseudo, et qu'une `Origin` étrangère ou un message de plus de 4 Ko est refusé."
+covers = ["E6"]
+after = [4]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Client : connection.ts et store unique"
+description = "Remplace la connexion provisoire de l'entrée 2 par `client/src/connection.ts`, qui suit les fixtures de connexion. Il est le seul propriétaire de la WebSocket : `hello` avec le jeton en `localStorage`, ping toutes les 1 s, alerte après 4 s sans message, reconnexion avec le jeton. Ajoute le store unique `useSyncExternalStore` `{ lobbyView, tableViews, connectionStatus }`, qui n'accepte une vue que si sa `version` est strictement plus grande. La page affiche l'état de connexion à partir du store."
+verify = "Les tests Vitest, sur une fausse WebSocket alimentée par les fixtures, montrent la reconnexion avec le même jeton après 4 s de silence et le refus d'une vue de version égale ou inférieure."
+covers = ["E7"]
+after = [2]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Stores SQLite et arrêt propre"
+description = "Ajoute les ports `SnapshotStore` et `CounterStore` et leur adaptateur SQLite (WAL, `synchronous=FULL`, `busy_timeout=5000`, une connexion d'écriture sérialisée, `DB_PATH`). L'instantané reste opaque, avec `version` et `schemaVersion`, et s'écrit avec des incréments du compteur dans une même transaction. Au démarrage, un instantané illisible est purgé. À l'arrêt, les files des acteurs sont vidées, puis la base est fermée en 10 s au plus. Le dernier `save` de chaque table viendra avec le `TableActor` (epic 3)."
+verify = "Les tests JUnit, sur un fichier temporaire, montrent qu'un instantané et ses incréments sont écrits ensemble ou pas du tout, et qu'un instantané corrompu est supprimé au démarrage sans le faire échouer. Un `docker compose restart` termine en moins de 10 s en conservant `belote.db`."
+covers = ["E8", "E4"]
+after = [4]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Refactor sweep"
+description = "Nettoyage décidé à son démarrage, à partir des plans et des remarques de revue reportées pendant l'epic. Aucun périmètre nouveau."
+verify = "Tous les tests passent dans l'image, et un redéploiement par `deploy.sh` affiche toujours « connecté » en production."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7]
+hitl = false
+risk = "low"

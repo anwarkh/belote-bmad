@@ -1,0 +1,49 @@
+# Epics de l'initiative Belote, dans l'ordre de build (plan de coupe du PRD §5 : socle d'abord, puis coupes 6 → 1).
+
+[[epic]]
+id = 1
+slug = "epic-platform"
+title = "Socle technique en production"
+covers = ["CAP-13"]
+
+[[epic]]
+id = 2
+slug = "epic-game-engine"
+title = "Moteur de contrée testé"
+covers = ["CAP-4", "CAP-5"]
+after = [{ epic = 1, needs = "le squelette serveur et le build de l'image" }]
+
+[[epic]]
+id = 3
+slug = "epic-table-play"
+title = "Une partie à quatre de bout en bout"
+covers = ["CAP-1", "CAP-3", "CAP-6", "CAP-9"]
+after = [{ epic = 1, needs = "Actor<M>, LobbyActor des sessions, connection.ts, store client, Timing, stores SQLite" }, { epic = 2, needs = "decide, viewFor, legalActions et AutoPlay" }]
+
+[[epic]]
+id = 4
+slug = "epic-absences-core"
+title = "Absences : le socle"
+covers = ["CAP-12"]
+after = [{ epic = 3, needs = "TableActor, SeatState, instantanés et vues complètes" }]
+
+[[epic]]
+id = 5
+slug = "epic-robots-counter"
+title = "Robots et compteur"
+covers = ["CAP-10"]
+after = [{ epic = 4, needs = "la gestion des connexions perdues, qui compte aussi les robots (FR-27)" }]
+
+[[epic]]
+id = 6
+slug = "epic-absences-comfort"
+title = "Absences : le confort"
+covers = ["CAP-7", "CAP-2"]
+after = [{ epic = 5, needs = "les robots, pour tester absences et remplacement" }]
+
+[[epic]]
+id = 7
+slug = "epic-rivalry-admin"
+title = "Revanche, série et administration"
+covers = ["CAP-8", "CAP-11"]
+after = [{ epic = 5, needs = "le compteur persistant" }, { epic = 6, needs = "le remplacement (FR-26), pour la série conservée (FR-40)" }]
