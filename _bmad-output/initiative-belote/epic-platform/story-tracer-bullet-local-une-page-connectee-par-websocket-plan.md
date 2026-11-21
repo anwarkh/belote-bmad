@@ -86,6 +86,7 @@ context:
 | 4 | The test-classpath stub `index.html` shadows the real client build in the image tests | low | rejected | A missing `dist` makes `COPY --from` fail the build, and `vite build` fails loudly. The « connecté » check on the real page is a planned manual check. |
 
 - Implementation: the step-03 subagent built every task. I added `logsAreJsonAndNeverContainPseudoTokenOrPayload` to `TracerWebSocketTest` for the matrix's log row. Docker Desktop never answered, so the compose and in-image checks were not run.
+- Docker checks, run afterwards (2026-11-21): `docker compose up --build` passed, with Vitest 21/21 and JUnit 15/15 inside the image build. `https://localhost/`, `/t/abc` and `/health` return 200. `wss://localhost/ws` answered `hello` with `welcome` and a non-JSON frame with `rejected BAD_MESSAGE`. App logs are JSON and contain no pseudo or token. The « connecté » check in a browser is still manual.
 
 ## Design Notes
 
