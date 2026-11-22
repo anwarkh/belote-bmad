@@ -1,4 +1,4 @@
-package belote;
+package belote.adapters.http;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;

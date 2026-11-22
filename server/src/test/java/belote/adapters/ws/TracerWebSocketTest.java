@@ -1,4 +1,4 @@
-package belote;
+package belote.adapters.ws;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

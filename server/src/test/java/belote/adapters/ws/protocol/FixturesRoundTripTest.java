@@ -1,4 +1,4 @@
-package belote.protocol;
+package belote.adapters.ws.protocol;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,11 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import belote.protocol.Messages.Hello;
-import belote.protocol.Messages.Message;
-import belote.protocol.Messages.Ping;
-import belote.protocol.Messages.Rejected;
-import belote.protocol.Messages.Welcome;
+import belote.adapters.ws.protocol.Messages.Hello;
+import belote.adapters.ws.protocol.Messages.Message;
+import belote.adapters.ws.protocol.Messages.Ping;
+import belote.adapters.ws.protocol.Messages.Rejected;
+import belote.adapters.ws.protocol.Messages.Welcome;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;

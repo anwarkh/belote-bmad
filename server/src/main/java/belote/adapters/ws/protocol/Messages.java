@@ -1,4 +1,4 @@
-package belote.protocol;
+package belote.adapters.ws.protocol;
 
 import java.util.List;
 
@@ -9,7 +9,7 @@ import com.fasterxml.jackson.annotation.JsonTypeName;
 
 /**
  * Protocol messages (AD-6): JSON objects discriminated by {@code type}. Every message here has a fixture in
- * {@code protocol/fixtures/}. Provisional seed; story 4 moves it to its layered package.
+ * {@code protocol/fixtures/}.
  */
 public final class Messages {
 

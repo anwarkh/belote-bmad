@@ -1,4 +1,4 @@
-package belote;
+package belote.adapters.ws;
 
 import java.io.IOException;
 import java.security.SecureRandom;
@@ -12,18 +12,18 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
-import belote.protocol.Messages;
-import belote.protocol.Messages.Hello;
-import belote.protocol.Messages.Message;
-import belote.protocol.Messages.Ping;
-import belote.protocol.Messages.Rejected;
-import belote.protocol.Messages.Welcome;
+import belote.adapters.ws.protocol.Messages;
+import belote.adapters.ws.protocol.Messages.Hello;
+import belote.adapters.ws.protocol.Messages.Message;
+import belote.adapters.ws.protocol.Messages.Ping;
+import belote.adapters.ws.protocol.Messages.Rejected;
+import belote.adapters.ws.protocol.Messages.Welcome;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 
 /**
  * Provisional, stateless handler for the tracer bullet: {@code hello} gets {@code welcome}, {@code ping} is
- * ignored, anything else gets {@code rejected BAD_MESSAGE}. Story 5 replaces it with {@code belote.adapters.ws}.
+ * ignored, anything else gets {@code rejected BAD_MESSAGE}. Story 5 replaces it with the real WebSocket adapter.
  * Logs carry only the opaque connection id: never a pseudo, a token or a payload (AD-7).
  */
 @Component

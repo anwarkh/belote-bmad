@@ -1,4 +1,4 @@
-package belote;
+package belote.adapters.http;
 
 import java.io.IOException;
 import java.util.Set;

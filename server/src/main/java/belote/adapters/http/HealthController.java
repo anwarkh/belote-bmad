@@ -1,11 +1,11 @@
-package belote;
+package belote.adapters.http;
 
 import java.util.Map;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Provisional {@code /health} endpoint; story 4 moves it to {@code belote.adapters.http}. */
+/** {@code /health} endpoint. */
 @RestController
 public class HealthController {
 
