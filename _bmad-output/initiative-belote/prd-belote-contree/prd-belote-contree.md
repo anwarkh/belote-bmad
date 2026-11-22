@@ -2,7 +2,7 @@
 title: "PRD : Belote contrée en ligne"
 status: final
 created: 2026-10-23
-updated: 2026-11-21
+updated: 2026-11-22
 ---
 
 # PRD : Belote contrée en ligne
@@ -77,7 +77,7 @@ Le serveur arbitre une belote contrée à 4 joueurs, répartis en 2 équipes de 
 **Enchères**
 
 - **FR-3.** Une enchère est composée d'une valeur et d'une couleur d'atout. Les valeurs vont de 90 à 180 par paliers de 10. Le capot est l'enchère la plus haute, au-dessus de 180. Le joueur placé après le donneur (à sa droite, FR-2) parle en premier, puis la parole tourne. À son tour, un joueur enchérit plus haut que la dernière enchère, passe, ou contre (FR-5). Un joueur qui a passé peut reparler à son tour suivant si une enchère a été faite depuis.
-- **FR-4.** Le capot peut être annoncé à tout moment pendant les enchères, tant qu'aucun contre n'a été posé.
+- **FR-4.** Le capot peut être annoncé à tout moment pendant les enchères, tant qu'aucun contre n'a été posé. C'est le plafond des enchères : une fois le capot annoncé, les autres joueurs ne peuvent plus que passer, et aucun capot dans une autre couleur n'est possible.
 - **FR-5.** À son tour, l'un ou l'autre adversaire peut contrer la dernière enchère, tant qu'aucune enchère plus haute n'a été faite. Le capot ne peut pas être contré. Après un contre, seuls les deux joueurs de l'équipe contrée parlent encore, chacun à son tour : ils surcontrent ou passent. Aucune autre enchère n'est possible, capot compris.
 - **FR-6.** Clôture des enchères :
   - après une enchère non contrée, les enchères se ferment quand les trois joueurs suivants ont passé d'affilée ;
@@ -94,7 +94,7 @@ Le serveur arbitre une belote contrée à 4 joueurs, répartis en 2 équipes de 
   - s'il n'a aucun atout, il se défausse.
 - **FR-9.** Quand l'atout est demandé, il faut monter sur le plus fort atout déjà posé quand on le peut, même si le partenaire est maître du pli. Si on ne peut pas monter, on joue un atout plus faible. Si on n'a plus d'atout, on se défausse.
 - **FR-10.** Seules les cartes légales peuvent être jouées. L'interface les distingue des autres, et le serveur rejette toute carte illégale.
-- **FR-11.** Belote-rebelote : le joueur qui détient le roi et la dame d'atout déclare « belote » en posant la première des deux cartes, puis « rebelote » en posant la seconde, chaque fois avec un bouton. Les 20 points ne comptent que si les deux déclarations ont été faites. Le serveur ne déclare jamais à la place du joueur : une carte posée par le jeu automatique (FR-19) n'est pas déclarée.
+- **FR-11.** Belote-rebelote : le joueur qui détient le roi et la dame d'atout déclare « belote » en posant la première des deux cartes, puis « rebelote » en posant la seconde, chaque fois avec un bouton. Les 20 points ne comptent que si les deux déclarations ont été faites. Le serveur ne déclare jamais à la place du joueur : une carte posée par le jeu automatique (FR-19) n'est pas déclarée. La rebelote est toujours proposée sur la seconde carte, même si la belote n'a pas été déclarée sur la première ou si celle-ci a été posée par le jeu automatique. Elle ne rapporte alors rien.
 
 **Décompte d'une donne**
 
@@ -122,7 +122,7 @@ Priorité entre les lignes : un contrat simple où le preneur fait tous les plis
 
 **Fin de partie**
 
-- **FR-16.** La première équipe qui atteint ou dépasse 1000 points gagne la partie. Cette valeur est fixe dans le MVP. Si les deux équipes atteignent ou dépassent 1000 dans la même donne, l'équipe qui a le score le plus haut gagne. En cas d'égalité exacte, on joue une donne de plus.
+- **FR-16.** La première équipe qui atteint ou dépasse 1000 points gagne la partie. Cette valeur est fixe dans le MVP. Si les deux équipes atteignent ou dépassent 1000 dans la même donne, l'équipe qui a le score le plus haut gagne. En cas d'égalité exacte, on joue une donne de plus, et ainsi de suite tant que l'égalité reste exacte.
 - **FR-17.** Après chaque donne, les quatre joueurs voient le détail du décompte et le score cumulé.
 
 ### 2.4 Rythme et absences
@@ -132,8 +132,8 @@ La partie ne doit jamais rester bloquée. Un joueur **inactif** est connecté ma
 **Chrono**
 
 - **FR-18.** Quand c'est au tour d'un joueur, pendant les enchères comme pendant le jeu, un compte à rebours de 15 s démarre. Les quatre joueurs le voient.
-- **FR-19.** À la fin du compte à rebours, le serveur joue à la place du joueur. Pendant les enchères, il passe. Pendant le jeu, il pose une carte légale tirée au hasard. Les quatre joueurs voient que le coup a été joué automatiquement.
-- **FR-20.** Quand le joueur n'a qu'une seule carte légale, le serveur la joue tout de suite, sans attendre la fin du chrono. Exception : si cette carte est le roi ou la dame d'atout et que le joueur peut déclarer belote ou rebelote (FR-11), le jeu n'est pas automatique. Le joueur pose la carte lui-même, avec le chrono normal, et choisit de déclarer ou non.
+- **FR-19.** À la fin du compte à rebours, le serveur joue à la place du joueur. Pendant les enchères, il passe : une donne où les quatre joueurs passent ainsi est redistribuée normalement (FR-6). Pendant le jeu, il pose une carte légale tirée au hasard. Les quatre joueurs voient que le coup a été joué automatiquement.
+- **FR-20.** Quand le joueur n'a qu'une seule carte légale, le serveur la joue tout de suite, sans attendre la fin du chrono. Exception : si cette carte est le roi ou la dame d'atout et que le joueur peut déclarer belote ou rebelote (FR-11, où la rebelote est toujours proposée), le jeu n'est pas automatique. Le joueur pose la carte lui-même, avec le chrono normal, et choisit de déclarer ou non.
 
 **Joueur inactif**
 
@@ -255,4 +255,5 @@ Le plan est décidé à l'avance. En cas de retard, on coupe dans cet ordre :
 - `[ASSUMPTION]` FR-42 : les tables en mode test n'apparaissent pas dans le lobby.
 - `[ASSUMPTION]` FR-43 : les robots déclarent la belote au hasard.
 - `[ASSUMPTION]` FR-45 : page d'administration protégée par un secret, et compteur qui sépare robots et mode test des parties réelles.
+- `[OPEN]` §2.4 : une table où personne n'agit plus est annulée quand ses quatre sièges sont absents (décision de l'auteur, 2026-11-22). Reste à décider si cette règle fait partie du socle jamais coupé (§5), en comptant seulement les coups joués automatiquement d'affilée, ou si elle suit FR-21, coupe n°3. Responsable : l'auteur. À trancher avant l'inception de l'epic 3.
 - `[OPEN]` §6 : seuils chiffrés après le lancement et contre-indicateurs. Responsable : l'auteur. À revoir après la mise en ligne.

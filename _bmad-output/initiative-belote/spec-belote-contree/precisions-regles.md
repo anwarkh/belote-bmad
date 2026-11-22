@@ -1,0 +1,11 @@
+# Précisions de règles
+
+Ces précisions complètent le PRD sur des points qu'il ne tranche pas. Elles ont été décidées par l'auteur le 2026-11-22, lors de l'inception de l'epic 2. Elles sont aussi contraignantes que les FR qu'elles précisent.
+
+| Règle | Précision |
+| --- | --- |
+| FR-4, FR-3 (capot) | Le capot est le plafond des enchères. Une fois qu'il est annoncé, il ne reste plus qu'à passer, et aucun capot dans une autre couleur n'est possible. |
+| FR-11, FR-20 (rebelote) | La rebelote est toujours proposée au joueur qui pose la seconde carte de la paire roi-dame d'atout, même s'il n'a pas déclaré la belote ou si la première carte est partie en automatique. Elle ne rapporte alors rien (FR-11), mais elle empêche le jeu forcé de FR-20 sur cette carte. |
+| FR-16 (égalité) | Tant que l'égalité au-delà de 1000 reste exacte, on joue une donne de plus. |
+| FR-19, FR-6 (jeu automatique aux enchères) | Le jeu automatique passe toujours pendant les enchères. Une donne où les quatre joueurs passent en automatique est redistribuée normalement. |
+| CAP-6 (table que personne ne joue) | Une table où personne n'agit plus est annulée quand ses quatre sièges sont absents. Où ranger cette règle, dans le socle ou avec FR-21, reste une question ouverte de la spec. |

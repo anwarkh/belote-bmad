@@ -50,3 +50,4 @@ Chemin de démonstration : l'epic 1 met une page en ligne, l'epic 3 y fait tourn
 - Decision: le moteur reste un epic séparé de la partie à quatre. Sa fin se vérifie par « tous les tests passent dans l'image déployée » (2026-11-21).
 - Decision: le choix de l'hébergeur et du domaine (architecture Q-1) est la première story de l'epic 1, réalisée par l'auteur (2026-11-21).
 - Open question: les seuils chiffrés après le lancement et les contre-indicateurs (PRD §6, `[OPEN]`). Aucun epic n'attend la réponse.
+- Source conflict: CAP-6 success — « une partie où aucun joueur n'agit va quand même jusqu'à 1000 points, uniquement par jeu automatique » vs FR-19 + FR-6 (le passe automatique redistribue sans fin) et la décision de l'auteur : une partie est annulée quand les quatre sièges sont absents (2026-11-22). À corriger dans la spec par `bmad-spec` ; l'epic qui livre FR-21 porte la règle.

@@ -1,0 +1,89 @@
+# Découpage de l'epic 2, Moteur de contrée testé, dans l'ordre de build.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Tracer bullet : cartes, donne et enchères simples"
+description = "Pose le cœur pur du moteur : cartes et leur ordre à l'atout et hors atout, sièges et rotation, mélange et distribution par un `Rng` dérivé de la graine, premier donneur tiré au hasard, `GameState` immuable, `decide` et `viewFor`, avec `legalActions` comme seule source de légalité. Fixe pour les entrées suivantes et l'epic 3 : le point d'entrée `newGame(seed)` (premier donneur et graine de chaque donne tirés du `Rng`), les codes de cartes et de sièges des conventions (`JH`, N/E/S/W, NS/EW), l'ensemble des codes de refus (`NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`, `GAME_OVER`…) et un constructeur d'état de test (mains, donneur, contrat choisis). Les enchères simples (enchérir de 90 à 180, passer, reparler, clôture après trois passes, redistribution après quatre passes et changement de donneur) sont jouables de bout en bout. Les entrées suivantes étendent `legalActions` et `decide` sans créer d'autre chemin de légalité."
+verify = "Les tests JUnit montrent qu'une même graine distribue la même donne de 32 cartes distinctes, 8 par siège, que l'ordre des cartes suit FR-1, que quatre passes redistribuent avec le donneur suivant, que trois passes après une enchère ferment les enchères, qu'une action hors de `legalActions` reçoit `Rejected`, et que `viewFor` ne contient que la main de son siège."
+covers = ["E1", "E2", "E7"]
+after = ["1.4"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Contre, surcontre et capot"
+description = "Ajoute aux enchères de l'entrée 1 le capot annoncé tant qu'aucun contre n'est posé et plafond des enchères (aucun capot sur un capot), le contre par l'un ou l'autre adversaire sur la dernière enchère, le capot incontrable, la parole réservée à l'équipe contrée qui surcontre ou passe, et les clôtures après un contre et après un surcontre. Le contrat qui sort des enchères porte sa valeur, son atout, son preneur et son niveau (simple, contré, surcontré)."
+verify = "Un test JUnit par règle de FR-4 à FR-6 montre l'action acceptée et l'action refusée, dont un contre sur le capot, une enchère après un contre, et chacune des quatre règles de clôture."
+covers = ["E2"]
+after = [1]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Jeu de la carte : plis et obligations"
+description = "Ajoute le jeu de la carte sur le contrat de l'entrée 2 : entame par le joueur après le donneur puis par le gagnant du pli, fournir, couper, surcouper, pisser, se défausser, monter à l'atout même sur le partenaire, gain du pli, dix de der et fin de donne après le huitième pli. `recent` porte le dernier pli complet et le dernier coup (`lastMove`, avec `auto` à faux tant qu'`AutoPlay` n'existe pas)."
+verify = "Un test JUnit par cas de FR-8 et FR-9 (partenaire maître, couper, surcouper, pisser, défausse, monter à l'atout, atout plus faible) montre la carte acceptée et la carte refusée, et un test montre que les huit plis d'une donne totalisent 162 points, dix de der compris."
+covers = ["E3", "E7"]
+after = [2]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Belote-rebelote"
+description = "Ajoute la déclaration : le joueur qui détient le roi et la dame d'atout peut déclarer « belote » en posant la première et « rebelote » en posant la seconde (toujours offerte, même sans belote déclarée), offertes dans `legalActions` comme variantes de `playCard`. Le moteur ne déclare jamais à la place du joueur. `recent` porte la belote annoncée, et la donne retient l'équipe qui a déclaré les deux."
+verify = "Les tests JUnit montrent que « belote » n'est offerte qu'en posant le premier du roi et de la dame d'atout avec l'autre en main, que « rebelote » est offerte sur la seconde même sans belote déclarée, que les 20 points ne sont acquis qu'après les deux déclarations, et qu'une carte posée sans déclaration ne compte pas."
+covers = ["E4", "E7"]
+after = [3]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Décompte d'une donne"
+description = "Calcule le résultat d'une donne terminée à partir du contrat (entrée 2), des plis (entrée 3) et des belotes (entrée 4) : arrondi séparé de chaque équipe, réussite du contrat chiffré ou du capot, barème FR-14 avec ses priorités, belote dans le décompte FR-15. Le détail du décompte est un événement et figure dans `recent`."
+verify = "Un test JUnit par ligne du barème FR-14, par règle de priorité (contrat simple avec tous les plis payé 250, contré réussi avec tous les plis payé 320, surcontré réussi avec tous les plis payé 640) et par règle de belote FR-15 passe, ainsi que les arrondis 85 → 90 et 84 → 80."
+covers = ["E5", "E7"]
+after = [4]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 6
+type = "story"
+title = "Enchaînement des donnes et fin de partie"
+description = "Enchaîne les donnes sur le décompte de l'entrée 5 : score cumulé, donneur suivant, nouvelle graine par donne, victoire de la première équipe à 1000 points ou du score le plus haut quand les deux y arrivent, donne de plus tant que l'égalité reste exacte, partie terminée qui n'accepte plus aucune action. La vue porte le score cumulé et le détail du dernier décompte."
+verify = "Les tests JUnit montrent la victoire à 1000 points, la victoire du score le plus haut quand les deux équipes passent 1000 dans la même donne, la donne supplémentaire après une égalité exacte, et le refus de toute action après la fin."
+covers = ["E6", "E1"]
+after = [5]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 7
+type = "story"
+title = "AutoPlay et propriétés du moteur"
+description = "Ajoute l'action `AutoPlay(seat, reason)` : passer pendant les enchères, poser une carte légale tirée par le `Rng` pendant le jeu, exposer dans l'état quand un `AutoPlay(forced)` est dû (une seule carte légale, hors roi ou dame d'atout avec une déclaration offerte) et rejeter un `forced` qui ne l'est pas, ne jamais déclarer, marquer le coup `auto` dans `recent`. C'est l'interface que l'epic 3 appelle pour le chrono, sans réécrire la règle. Ajoute les tests de propriété du moteur entier."
+verify = "Une partie aux enchères tirées au hasard parmi `legalActions` et aux cartes jouées par `AutoPlay` va jusqu'à 1000 points et la même graine la rejoue à l'identique ; des donnes entièrement en `AutoPlay` redistribuent sans erreur ; sur des donnes tirées au hasard, `legalActions` est exactement l'ensemble des actions de joueur que `decide` accepte et aucune vue ne contient la graine ni une main adverse ; un test montre l'exception belote de FR-20."
+covers = ["E8", "E7"]
+after = [6]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Refactor sweep"
+description = "Nettoyage décidé à son démarrage, à partir des plans et des remarques de revue reportées pendant l'epic. Aucun périmètre nouveau."
+verify = "Tous les tests passent dans le build de l'image redéployée par `deploy.sh`, et le test de couches confirme que `belote.domain` ne dépend de rien."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, "1.3"]
+hitl = false
+risk = "low"

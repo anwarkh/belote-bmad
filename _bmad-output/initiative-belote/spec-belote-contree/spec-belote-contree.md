@@ -1,6 +1,7 @@
 ---
 id: SPEC-belote-contree
 companions:
+  - precisions-regles.md
   - ../prd-belote-contree/prd-belote-contree.md
   - ../architecture-belote-contree/architecture-belote-contree.md
 sources:
@@ -21,7 +22,7 @@ Deux raisons portent ce projet.
 
 ## Capabilities
 
-Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous deux sont des companions et contiennent le détail des règles.
+Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous deux sont des companions et contiennent le détail des règles. `precisions-regles.md` tranche les points de règle que le PRD laisse ouverts.
 
 - **CAP-1**
   - **intent:** Un visiteur entre avec un simple pseudo, sans compte, et retrouve sa place à table après un rechargement de page (FR-28 à FR-30).
@@ -40,7 +41,7 @@ Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous 
   - **success:** Chaque ligne du barème et chaque règle de priorité ou de belote a un test automatisé qui passe. Les joueurs voient le détail de chaque donne.
 - **CAP-6**
   - **intent:** La partie avance toujours. Un chrono de 15 s joue à la place du joueur qui tarde, et une carte seule jouable part tout de suite, sauf si elle permet d'annoncer la belote (FR-18 à FR-20).
-  - **success:** Une partie où aucun joueur n'agit va quand même jusqu'à 1000 points, uniquement par jeu automatique.
+  - **success:** Aucun tour ne dure plus de 15 s, et une carte seule jouable part tout de suite. Une table où personne n'agit plus est annulée quand ses quatre sièges sont absents, au lieu de redistribuer sans fin (`precisions-regles.md`).
 - **CAP-7**
   - **intent:** Un joueur inactif ou déconnecté est joué automatiquement après une seule pause de 20 s, peut être remplacé sans arrêter la partie, et la table est annulée quand plus personne n'y est connecté (FR-21 à FR-27).
   - **success:** Couper le réseau d'un joueur ne bloque jamais la table. Il retrouve sa place s'il revient avant d'avoir été remplacé. Un remplaçant reprend exactement sa main et son score.
@@ -100,4 +101,5 @@ Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous 
 ## Open Questions
 
 - **Hébergeur et domaine :** quelle offre tient dans les 10 €/mois, nom de domaine compris, avec au moins 2 Go de RAM ? Question Q-1 de l'architecture, à régler avant la story de déploiement.
+- **Table que personne ne joue :** l'annulation quand les quatre sièges sont absents (CAP-6) fait-elle partie du socle jamais coupé, en comptant seulement les coups automatiques d'affilée (AD-14) ? Ou suit-elle FR-21, coupe n°3 du PRD §5 ? Discussion reportée par l'auteur, à trancher avant l'inception de l'epic 3.
 - **Après le lancement :** quels seuils chiffrés retenir, et quels contre-indicateurs, par exemple la part de coups joués automatiquement ? Question `[OPEN]` du PRD, à revoir après la mise en ligne.
