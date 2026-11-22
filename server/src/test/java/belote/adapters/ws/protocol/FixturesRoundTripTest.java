@@ -32,7 +32,8 @@ class FixturesRoundTripTest {
             "hello-with-token.json", Hello.class,
             "welcome.json", Welcome.class,
             "ping.json", Ping.class,
-            "rejected.json", Rejected.class);
+            "rejected.json", Rejected.class,
+            "rejected-pseudo-taken.json", Rejected.class);
 
     static Path fixturesDir() {
         return Path.of(System.getProperty("fixtures.dir", "../protocol/fixtures"));

@@ -3,15 +3,15 @@ package belote.app;
 import java.util.concurrent.atomic.AtomicLong;
 
 /** Test clock whose time only moves when the test says so. */
-final class ManualClock implements Clock {
+public final class ManualClock implements Clock {
 
     private final AtomicLong now;
 
-    ManualClock(long startMillis) {
+    public ManualClock(long startMillis) {
         now = new AtomicLong(startMillis);
     }
 
-    ManualClock() {
+    public ManualClock() {
         this(0);
     }
 
@@ -20,7 +20,7 @@ final class ManualClock implements Clock {
         return now.get();
     }
 
-    void advance(long millis) {
+    public void advance(long millis) {
         if (millis < 0) {
             throw new IllegalArgumentException("negative advance: " + millis);
         }

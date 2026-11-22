@@ -9,13 +9,13 @@ import java.util.Objects;
  * Test scheduler driven by a {@link ManualClock}: nothing fires until {@link #advance(long)}, which tells every
  * due message in due-time order (ties in scheduling order), on the calling thread.
  */
-final class ManualScheduler implements Scheduler {
+public final class ManualScheduler implements Scheduler {
 
     private final ManualClock clock;
     private final List<Pending> pending = new ArrayList<>();
     private long sequence;
 
-    ManualScheduler(ManualClock clock) {
+    public ManualScheduler(ManualClock clock) {
         this.clock = clock;
     }
 
@@ -32,7 +32,7 @@ final class ManualScheduler implements Scheduler {
     }
 
     /** Moves the clock forward and tells every message that is now due. */
-    void advance(long millis) {
+    public void advance(long millis) {
         clock.advance(millis);
         List<Pending> due;
         synchronized (this) {
@@ -45,7 +45,7 @@ final class ManualScheduler implements Scheduler {
         due.forEach(p -> p.tell.run());
     }
 
-    synchronized int pendingCount() {
+    public synchronized int pendingCount() {
         return pending.size();
     }
 

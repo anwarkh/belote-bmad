@@ -18,7 +18,7 @@ export type Ping = {
   type: 'ping';
 };
 
-export type RejectionCode = 'BAD_MESSAGE';
+export type RejectionCode = 'BAD_MESSAGE' | 'PSEUDO_TAKEN';
 
 export type Rejected = {
   type: 'rejected';
@@ -31,7 +31,7 @@ export type ServerMessage = Welcome | Ping | Rejected;
 export type Message = ClientMessage | ServerMessage;
 
 const SEATS: readonly Seat[] = ['N', 'E', 'S', 'W'];
-const REJECTION_CODES: readonly RejectionCode[] = ['BAD_MESSAGE'];
+const REJECTION_CODES: readonly RejectionCode[] = ['BAD_MESSAGE', 'PSEUDO_TAKEN'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

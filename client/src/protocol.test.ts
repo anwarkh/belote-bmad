@@ -12,6 +12,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'welcome.json': 'welcome',
   'ping.json': 'ping',
   'rejected.json': 'rejected',
+  'rejected-pseudo-taken.json': 'rejected',
 };
 
 const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected'];
@@ -41,6 +42,16 @@ describe('protocol fixtures', () => {
       const isServerMessage = SERVER_TYPES.includes(EXPECTED_TYPE[name]);
       expect(parseServerMessage(raw) !== null).toBe(isServerMessage);
     });
+  });
+});
+
+describe('rejection codes', () => {
+  it.each([
+    ['rejected.json', 'BAD_MESSAGE'],
+    ['rejected-pseudo-taken.json', 'PSEUDO_TAKEN'],
+  ])('%s carries %s', (name, code) => {
+    const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
+    expect(parseServerMessage(raw)).toEqual({ type: 'rejected', code });
   });
 });
 

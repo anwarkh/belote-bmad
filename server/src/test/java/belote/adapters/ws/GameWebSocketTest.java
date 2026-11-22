@@ -1,0 +1,382 @@
+package belote.adapters.ws;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.net.http.WebSocketHandshakeException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketHttpHeaders;
+import org.springframework.web.socket.WebSocketSession;
+import org.springframework.web.socket.client.standard.StandardWebSocketClient;
+import org.springframework.web.socket.handler.TextWebSocketHandler;
+
+import belote.app.Timing;
+import belote.app.lobby.SessionTokens;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * The real WebSocket adapter over a random port. The lobby lives as long as the Spring context, which the test
+ * methods share, so every test uses pseudos of its own.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ExtendWith(OutputCaptureExtension.class)
+class GameWebSocketTest {
+
+    private static final ObjectMapper MAPPER = JsonMapper.builder().build();
+    private static final String BASE64URL_TOKEN = "^[A-Za-z0-9_-]{43}$";
+
+    @LocalServerPort
+    private int port;
+
+    private final List<Client> clients = new ArrayList<>();
+
+    @AfterEach
+    void closeAll() throws IOException {
+        for (Client client : clients) {
+            if (client.session.isOpen()) {
+                client.session.close();
+            }
+        }
+    }
+
+    @Test
+    void helloWithoutTokenGetsWelcomeWithFreshToken() throws Exception {
+        Client client = connect();
+        client.send(hello("hello.json", uniquePseudo()));
+
+        JsonNode welcome = client.next();
+        assertThat(welcome.get("type").asString()).isEqualTo("welcome");
+        assertThat(welcome.get("sessionToken").asString()).matches(BASE64URL_TOKEN);
+        assertThat(fieldNames(welcome)).isEqualTo(fieldNames(MAPPER.readTree(fixture("welcome.json"))));
+    }
+
+    @Test
+    void helloWithUnknownTokenAndFreePseudoRecreatesTheSessionWithThatToken() throws Exception {
+        // A fresh token, so it is unknown to the lobby whatever other tests ran before in this context.
+        String unknownToken = SessionTokens.newToken();
+        Client client = connect();
+        client.send(hello("hello-with-token.json", uniquePseudo(), unknownToken));
+
+        JsonNode welcome = client.next();
+        assertThat(welcome.get("sessionToken").asString()).isEqualTo(unknownToken);
+        assertThat(fieldNames(welcome)).isEqualTo(fieldNames(MAPPER.readTree(fixture("welcome.json"))));
+    }
+
+    @Test
+    void pseudoHeldByAnotherSessionIsRejectedAndTheConnectionStaysOpen() throws Exception {
+        String pseudo = uniquePseudo();
+        Client first = connect();
+        first.send(hello("hello.json", pseudo));
+        assertThat(first.next().get("type").asString()).isEqualTo("welcome");
+
+        Client second = connect();
+        second.send(hello("hello.json", "  " + pseudo.toUpperCase() + " "));
+        assertThat(second.next()).isEqualTo(MAPPER.readTree(fixture("rejected-pseudo-taken.json")));
+
+        assertThat(second.session.isOpen()).isTrue();
+        second.send(hello("hello.json", uniquePseudo()));
+        assertThat(second.next().get("type").asString()).isEqualTo("welcome");
+    }
+
+    @Test
+    void secondTabOfASessionGetsTheSameTokenAndClosingOneKeepsThePseudo() throws Exception {
+        String pseudo = uniquePseudo();
+        Client first = connect();
+        first.send(hello("hello.json", pseudo));
+        String token = first.next().get("sessionToken").asString();
+
+        Client second = connect();
+        second.send(hello("hello.json", "someone else", token));
+        assertThat(second.next().get("sessionToken").asString()).isEqualTo(token);
+
+        first.session.close();
+        assertThat(first.closed.get(5, TimeUnit.SECONDS)).isNotNull();
+
+        Client third = connect();
+        third.send(hello("hello.json", pseudo));
+        assertThat(third.next()).isEqualTo(MAPPER.readTree(fixture("rejected-pseudo-taken.json")));
+    }
+
+    @Test
+    void closedSessionKeepsItsPseudoAndIsRestoredByItsToken(CapturedOutput output) throws Exception {
+        String pseudo = uniquePseudo();
+        Client first = connect();
+        first.send(hello("hello.json", pseudo));
+        String token = first.next().get("sessionToken").asString();
+        int lostBefore = count(output, "ConnectionLost");
+        first.session.close();
+        first.closed.get(5, TimeUnit.SECONDS);
+        awaitLogCount(output, "ConnectionLost", lostBefore + 1);
+
+        Client second = connect();
+        second.send(hello("hello.json", pseudo));
+        assertThat(second.next()).isEqualTo(MAPPER.readTree(fixture("rejected-pseudo-taken.json")));
+        second.send(hello("hello.json", pseudo, token));
+        int restoredBefore = count(output, "ConnectionRestored");
+        assertThat(second.next().get("sessionToken").asString()).isEqualTo(token);
+        awaitLogCount(output, "ConnectionRestored", restoredBefore + 1);
+    }
+
+    @Test
+    void onlyPingMayComeBeforeHelloAndHelloComesOnce() throws Exception {
+        Client client = connect();
+        JsonNode badMessage = MAPPER.readTree(fixture("rejected.json"));
+
+        client.send(fixture("ping.json"));
+        client.send(fixture("welcome.json"));
+        assertThat(client.next()).isEqualTo(badMessage);
+        client.send(hello("hello.json", "   "));
+        assertThat(client.next()).isEqualTo(badMessage);
+
+        client.send(hello("hello.json", uniquePseudo()));
+        assertThat(client.next().get("type").asString()).isEqualTo("welcome");
+
+        client.send(hello("hello.json", uniquePseudo()));
+        assertThat(client.next()).isEqualTo(badMessage);
+        assertThat(client.session.isOpen()).isTrue();
+    }
+
+    @Test
+    void malformedMessageIsRejectedAndConnectionStaysOpen() throws Exception {
+        Client client = connect();
+        JsonNode badMessage = MAPPER.readTree(fixture("rejected.json"));
+
+        for (String raw : List.of("not json at all", "null", "{\"type\":\"dance\"}",
+                "{\"type\":\"hello\",\"watchSeats\":[]}", "{\"type\":\"hello\",\"pseudo\":\"x\"}")) {
+            client.send(raw);
+            assertThat(client.next()).as(raw).isEqualTo(badMessage);
+        }
+
+        assertThat(client.session.isOpen()).isTrue();
+        client.send(hello("hello.json", uniquePseudo()));
+        assertThat(client.next().get("type").asString()).isEqualTo("welcome");
+    }
+
+    @Test
+    void serverSendsPingEverySecond() throws Exception {
+        Client client = connect();
+        String ping = client.received.poll(Timing.HEARTBEAT_MS * 3, TimeUnit.MILLISECONDS);
+        assertThat(ping).isNotNull();
+        assertThat(MAPPER.readTree(ping)).isEqualTo(MAPPER.readTree(fixture("ping.json")));
+    }
+
+    @Test
+    void silentConnectionIsClosedByTheServer(CapturedOutput output) throws Exception {
+        Client client = connect();
+        client.send(hello("hello.json", uniquePseudo()));
+        client.next();
+        int silentBefore = count(output, "ws connection silent");
+        int lostBefore = count(output, "ConnectionLost");
+
+        CloseStatus status = client.closed.get(Timing.DISCONNECT_MS + 3_000, TimeUnit.MILLISECONDS);
+        assertThat(status.getCode()).isEqualTo(1011);
+        awaitLogCount(output, "ws connection silent", silentBefore + 1);
+        awaitLogCount(output, "ConnectionLost", lostBefore + 1);
+    }
+
+    @Test
+    void foreignOrMissingOriginIsRefusedWith403() {
+        assertThat(handshakeStatus("http://evil.example")).isEqualTo(403);
+        assertThat(handshakeStatus("http://localhost.evil.example:" + port)).isEqualTo(403);
+        assertThat(handshakeStatus(null)).isEqualTo(403);
+    }
+
+    @Test
+    void publicHostOriginIsAcceptedWhateverTheSchemeOrPort() throws Exception {
+        for (String origin : List.of("https://localhost", "http://LOCALHOST:5173")) {
+            Client client = connect(origin);
+            client.send(hello("hello.json", uniquePseudo()));
+            assertThat(client.next().get("type").asString()).isEqualTo("welcome");
+        }
+    }
+
+    @Test
+    void messageOverFourKilobytesClosesTheConnectionWith1009() throws Exception {
+        Client client = connect();
+        client.send("x".repeat(WebSocketConfig.MAX_MESSAGE_CHARS));
+        assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+
+        client.send("x".repeat(WebSocketConfig.MAX_MESSAGE_CHARS + 1));
+        assertThat(client.closed.get(5, TimeUnit.SECONDS).getCode()).isEqualTo(1009);
+    }
+
+    @Test
+    void logsAreJsonAndNeverContainPseudoTokenOrPayload(CapturedOutput output) throws Exception {
+        String pseudo = uniquePseudo();
+        Client client = connect();
+        String hello = hello("hello-with-token.json", pseudo);
+        String token = MAPPER.readTree(hello).get("sessionToken").asString();
+        client.send(hello);
+        client.next();
+        Client fresh = connect();
+        String freshPseudo = uniquePseudo();
+        fresh.send(hello("hello.json", freshPseudo));
+        String freshToken = fresh.next().get("sessionToken").asString();
+        String takenPseudo = freshPseudo.toLowerCase();
+        Client other = connect();
+        other.send(hello("hello.json", takenPseudo));
+        assertThat(other.next()).isEqualTo(MAPPER.readTree(fixture("rejected-pseudo-taken.json")));
+        client.send("{\"type\":\"dance\",\"secret\":\"payload-marker\"}");
+        client.next();
+        int lostBefore = count(output, "ConnectionLost");
+        client.session.close();
+        fresh.session.close();
+        awaitLogCount(output, "ConnectionLost", lostBefore + 2);
+        Thread.sleep(200);
+
+        String logs = output.getOut();
+        assertThat(logs).contains("hello accepted").contains("hello rejected").contains("session created")
+                .contains("message rejected: BAD_MESSAGE");
+        for (String secret : List.of(pseudo, takenPseudo, freshPseudo, token, freshToken, "payload-marker")) {
+            assertThat(logs).doesNotContain(secret);
+        }
+        logs.lines().filter(line -> line.contains("GameWebSocketHandler") || line.contains("LobbyActor"))
+                .forEach(line -> assertThat(line.strip()).startsWith("{").endsWith("}"));
+    }
+
+    @Test
+    void rootServesIndexHtmlOverRealHttp() throws Exception {
+        // "/" goes through the Boot welcome-page forward, which MockMvc does not follow.
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(
+                    HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/")).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).contains("<div id=\"root\"></div>");
+        }
+    }
+
+    private Client connect() throws Exception {
+        return connect("http://localhost:" + port);
+    }
+
+    private Client connect(String origin) throws Exception {
+        Client client = new Client();
+        WebSocketHttpHeaders headers = new WebSocketHttpHeaders();
+        headers.add("Origin", origin);
+        client.session = new StandardWebSocketClient()
+                .execute(client.handler, headers, URI.create("ws://localhost:" + port + "/ws"))
+                .get(5, TimeUnit.SECONDS);
+        clients.add(client);
+        return client;
+    }
+
+    /** Handshake status with java.net.http, which sends no Origin unless asked. */
+    private int handshakeStatus(String origin) {
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            WebSocket.Builder builder = http.newWebSocketBuilder();
+            if (origin != null) {
+                builder.header("Origin", origin);
+            }
+            CompletableFuture<WebSocket> future = builder.buildAsync(URI.create("ws://localhost:" + port + "/ws"),
+                    new WebSocket.Listener() { });
+            assertThatThrownBy(future::join).isInstanceOf(CompletionException.class)
+                    .hasCauseInstanceOf(WebSocketHandshakeException.class);
+            WebSocketHandshakeException refused = (WebSocketHandshakeException) future.handle((ws, e) -> e)
+                    .join().getCause();
+            return refused.getResponse().statusCode();
+        }
+    }
+
+    /** Waits until {@code text} appears at least {@code expected} times: a count taken before the action. */
+    private static void awaitLogCount(CapturedOutput output, String text, int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (count(output, text) < expected && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(count(output, text)).as("occurrences of %s", text).isGreaterThanOrEqualTo(expected);
+    }
+
+    private static int count(CapturedOutput output, String text) {
+        return (int) output.getOut().lines().filter(line -> line.contains(text)).count();
+    }
+
+    private static String uniquePseudo() {
+        return "P" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    /** A fixture hello with its pseudo replaced, so tests sharing the lobby do not collide. */
+    private static String hello(String fixture, String pseudo) throws IOException {
+        ObjectNode node = (ObjectNode) MAPPER.readTree(fixture(fixture));
+        node.put("pseudo", pseudo);
+        return MAPPER.writeValueAsString(node);
+    }
+
+    private static String hello(String fixture, String pseudo, String token) throws IOException {
+        ObjectNode node = (ObjectNode) MAPPER.readTree(hello(fixture, pseudo));
+        node.put("sessionToken", token);
+        return MAPPER.writeValueAsString(node);
+    }
+
+    private static Set<String> fieldNames(JsonNode node) {
+        return new TreeSet<>(node.propertyNames());
+    }
+
+    private static String fixture(String name) throws IOException {
+        return Files.readString(Path.of(System.getProperty("fixtures.dir", "../protocol/fixtures"), name));
+    }
+
+    /** One test connection. {@link #next()} skips the server's heartbeat pings. */
+    private static final class Client {
+
+        final BlockingQueue<String> received = new LinkedBlockingQueue<>();
+        final CompletableFuture<CloseStatus> closed = new CompletableFuture<>();
+        final TextWebSocketHandler handler = new TextWebSocketHandler() {
+            @Override
+            protected void handleTextMessage(WebSocketSession s, TextMessage message) {
+                received.add(message.getPayload());
+            }
+
+            @Override
+            public void afterConnectionClosed(WebSocketSession s, CloseStatus status) {
+                closed.complete(status);
+            }
+        };
+        WebSocketSession session;
+
+        void send(String json) throws IOException {
+            session.sendMessage(new TextMessage(json));
+        }
+
+        JsonNode next() throws InterruptedException {
+            while (true) {
+                String payload = received.poll(5, TimeUnit.SECONDS);
+                assertThat(payload).as("server reply").isNotNull();
+                JsonNode node = MAPPER.readTree(payload);
+                if (!"ping".equals(node.path("type").asString())) {
+                    return node;
+                }
+            }
+        }
+    }
+}
