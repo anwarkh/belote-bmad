@@ -1,39 +1,15 @@
-import { useEffect, useState } from 'react';
-import { parseServerMessage, type ClientMessage } from './protocol';
+import { useStore, type ConnectionStatus } from './store';
 
-type Status = 'connecting' | 'connected' | 'disconnected';
-
-const LABELS: Record<Status, string> = {
+const LABELS: Record<ConnectionStatus, string> = {
   connecting: 'connexion…',
   connected: 'connecté',
-  disconnected: 'déconnecté',
+  lost: 'connexion perdue, reconnexion…',
+  rejected: 'pseudo déjà pris',
 };
 
-/**
- * Provisional page for the tracer bullet: one socket, sends `hello`, shows « connecté » on `welcome`.
- * Story 6 replaces this with `connection.ts` and the single store (AD-15).
- */
+/** Shows the connection status from the single store (AD-15). The socket lives in `connection.ts`. */
 export function App() {
-  const [status, setStatus] = useState<Status>('connecting');
-
-  useEffect(() => {
-    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const socket = new WebSocket(`${scheme}://${window.location.host}/ws`);
-
-    socket.onopen = () => {
-      const hello: ClientMessage = { type: 'hello', pseudo: 'invité', watchSeats: [] };
-      socket.send(JSON.stringify(hello));
-    };
-    socket.onmessage = (event) => {
-      const message = parseServerMessage(String(event.data));
-      if (message?.type === 'welcome') {
-        setStatus('connected');
-      }
-    };
-    socket.onclose = () => setStatus('disconnected');
-
-    return () => socket.close();
-  }, []);
+  const status = useStore((state) => state.connectionStatus);
 
   return (
     <main>
