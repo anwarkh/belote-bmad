@@ -2,7 +2,7 @@
 title: "PRD : Belote contrée en ligne"
 status: final
 created: 2026-10-23
-updated: 2026-11-22
+updated: 2026-11-28
 ---
 
 # PRD : Belote contrée en ligne
@@ -78,7 +78,7 @@ Le serveur arbitre une belote contrée à 4 joueurs, répartis en 2 équipes de 
 
 - **FR-3.** Une enchère est composée d'une valeur et d'une couleur d'atout. Les valeurs vont de 90 à 180 par paliers de 10. Le capot est l'enchère la plus haute, au-dessus de 180. Le joueur placé après le donneur (à sa droite, FR-2) parle en premier, puis la parole tourne. À son tour, un joueur enchérit plus haut que la dernière enchère, passe, ou contre (FR-5). Un joueur qui a passé peut reparler à son tour suivant si une enchère a été faite depuis.
 - **FR-4.** Le capot peut être annoncé à tout moment pendant les enchères, tant qu'aucun contre n'a été posé. C'est le plafond des enchères : une fois le capot annoncé, les autres joueurs ne peuvent plus que passer, et aucun capot dans une autre couleur n'est possible.
-- **FR-5.** À son tour, l'un ou l'autre adversaire peut contrer la dernière enchère, tant qu'aucune enchère plus haute n'a été faite. Le capot ne peut pas être contré. Après un contre, seuls les deux joueurs de l'équipe contrée parlent encore, chacun à son tour : ils surcontrent ou passent. Aucune autre enchère n'est possible, capot compris.
+- **FR-5.** À son tour, l'un ou l'autre adversaire peut contrer la dernière enchère, tant qu'aucune enchère plus haute n'a été faite. Le capot ne peut pas être contré. Après un contre, seuls les deux joueurs de l'équipe contrée parlent encore, sans ordre fixe : chacun peut surcontrer ou passer tout de suite, sans attendre l'autre. Un surcontre ferme les enchères immédiatement, et un joueur qui a passé n'a plus rien à faire. Aucune autre enchère n'est possible, capot compris.
 - **FR-6.** Clôture des enchères :
   - après une enchère non contrée, les enchères se ferment quand les trois joueurs suivants ont passé d'affilée ;
   - après un contre, elles se ferment quand les deux joueurs de l'équipe contrée ont passé, et le contrat est joué contré ;
