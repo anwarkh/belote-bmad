@@ -8,8 +8,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * What one seat may see (AD-6): its own hand and the public state, never another hand, the deal seed or the
- * {@link Rng} counter. {@code legalActions} is the only source of legality for clients and robots (AD-2).
+ * What one seat may see (AD-6): its own hand and the public state, never another hand, the deal seed, the
+ * {@link Rng} counter or a finished trick other than {@code recent.lastTrick}. {@code legalActions} is the only
+ * source of legality for clients and robots (AD-2).
  */
 public record PlayerView(
         Seat seat,
@@ -20,12 +21,18 @@ public record PlayerView(
         List<Bid> bids,
         Optional<Seat> doubler,
         Optional<Contract> contract,
+        Optional<Trick> currentTrick,
+        Recent recent,
         GameState.Score score,
         List<Action> legalActions) {
 
     public PlayerView {
         Objects.requireNonNull(doubler, "doubler");
-        toAct = Collections.unmodifiableSet(EnumSet.copyOf(toAct));
+        Objects.requireNonNull(currentTrick, "currentTrick");
+        Objects.requireNonNull(recent, "recent");
+        Set<Seat> seats = EnumSet.noneOf(Seat.class);
+        seats.addAll(toAct);
+        toAct = Collections.unmodifiableSet(seats);
         hand = List.copyOf(hand);
         bids = List.copyOf(bids);
         legalActions = List.copyOf(legalActions);

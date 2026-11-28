@@ -1,6 +1,6 @@
 package belote.domain;
 
-/** Phase of the current deal. {@code PLAYING} offers no legal action until card play (entry 2.3). */
+/** Phase of the current deal. {@code DEAL_OVER} follows the eighth trick; entry 2.6 decides what comes next. */
 public enum Phase {
-    BIDDING, PLAYING
+    BIDDING, PLAYING, DEAL_OVER
 }

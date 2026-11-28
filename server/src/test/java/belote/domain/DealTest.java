@@ -141,17 +141,21 @@ class DealTest {
 
     @Test
     void chosenHandsNeverShareACardWithTheOthers() {
-        GameState state = GameStates.bidding().hand(Seat.S, "JH", "9H", "7S").build();
+        GameState state = GameStates.bidding().hand(Seat.S, "JH", "9H", "7S", "8S", "9S", "TS", "JS", "QS").build();
         Set<Card> all = new HashSet<>();
         int count = 0;
         for (Seat seat : Seat.values()) {
             all.addAll(state.hand(seat));
             count += state.hand(seat).size();
         }
-        assertThat(all).hasSize(count).hasSize(3 + 3 * 8);
-        assertThat(state.hand(Seat.S)).containsExactly(Card.parse("JH"), Card.parse("9H"), Card.parse("7S"));
-        assertThatIllegalArgumentException()
-                .isThrownBy(() -> GameStates.bidding().hand(Seat.S, "JH").hand(Seat.N, "JH").build());
+        assertThat(all).hasSize(count).hasSize(32);
+        assertThat(state.hand(Seat.S)).containsExactly(Card.parse("JH"), Card.parse("9H"), Card.parse("7S"),
+                Card.parse("8S"), Card.parse("9S"), Card.parse("TS"), Card.parse("JS"), Card.parse("QS"));
+        assertThatIllegalArgumentException().isThrownBy(() -> GameStates.bidding()
+                .hand(Seat.S, "JH", "7S", "8S", "9S", "TS", "JS", "QS", "KS")
+                .hand(Seat.N, "JH", "7D", "8D", "9D", "TD", "JD", "QD", "KD").build());
+        // a chosen hand holds 8 cards minus the cards its seat played
+        assertThatIllegalArgumentException().isThrownBy(() -> GameStates.bidding().hand(Seat.S, "JH").build());
     }
 
     private static GameState passFourTimes(GameState state) {

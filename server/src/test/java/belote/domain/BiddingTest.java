@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import belote.domain.Action.Double;
 import belote.domain.Action.Pass;
 import belote.domain.Action.PlaceBid;
+import belote.domain.Action.PlayCard;
 import belote.domain.Action.Redouble;
 import belote.domain.Decision.Accepted;
 import belote.domain.Decision.Rejected;
@@ -104,7 +105,9 @@ class BiddingTest {
         assertThat(closed.state().contract()).contains(contract);
         assertThat(closed.state().toAct()).containsExactly(Seat.W); // leader: seat after the dealer (FR-7)
         assertThat(closed.events()).containsExactly(new Passed(Seat.W), new BiddingClosed(contract));
-        for (Seat seat : Seat.values()) {
+        // once PLAYING, the leader may only play a card, and nobody else may act
+        assertThat(Engine.legalActions(closed.state(), Seat.W)).isNotEmpty().allMatch(PlayCard.class::isInstance);
+        for (Seat seat : List.of(Seat.N, Seat.E, Seat.S)) {
             assertThat(Engine.legalActions(closed.state(), seat)).isEmpty();
         }
     }
@@ -204,9 +207,15 @@ class BiddingTest {
         return random;
     }
 
-    /** Every pass, double, redouble and bid a seat could send, on and off the ladder, capot included. */
-    private static List<Action> candidates(Seat seat) {
+    /**
+     * Every pass, double, redouble and bid a seat could send, on and off the ladder, capot included, and a card play
+     * of each of the 32 cards.
+     */
+    static List<Action> candidates(Seat seat) {
         List<Action> actions = new ArrayList<>();
+        for (Card card : Card.DECK) {
+            actions.add(new PlayCard(seat, card));
+        }
         actions.add(new Pass(seat));
         actions.add(new Double(seat));
         actions.add(new Redouble(seat));

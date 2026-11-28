@@ -27,4 +27,16 @@ public sealed interface GameEvent {
     /** All four seats passed without a bid: the cards are dealt again by {@code newDealer} (FR-6). */
     record Redealt(Seat newDealer) implements GameEvent {
     }
+
+    /** {@code seat} played {@code card} into the current trick. */
+    record CardPlayed(Seat seat, Card card) implements GameEvent {
+    }
+
+    /** {@code trick} is complete; its winner leads the next one (FR-7). */
+    record TrickWon(Trick trick) implements GameEvent {
+    }
+
+    /** The eighth trick is complete: the deal is played out. Emitted right after the last {@link TrickWon}. */
+    record DealPlayed() implements GameEvent {
+    }
 }

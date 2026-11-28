@@ -12,9 +12,10 @@ import java.util.Set;
 
 /**
  * Builds game states for tests, shared by the engine entries. Defaults: dealer N; the seats without a chosen hand
- * get the cards of {@link Card#DECK} no chosen hand holds, in order, 8 per seat starting after the dealer;
- * {@code toAct} the seat after the last speaker (after a double, both doubled-team seats), deal seed 1,
- * counter 0, score 0/0. Setting a contract moves the state to {@code PLAYING} with the leader to act.
+ * get the cards of {@link Card#DECK} that no chosen hand or trick holds, in order, starting after the dealer, 8 per
+ * seat minus the cards that seat played in the tricks; {@code toAct} the seat after the last speaker (after a
+ * double, both doubled-team seats), deal seed 1, counter 0, score 0/0. Setting a contract moves the state to
+ * {@code PLAYING} with the seat to play to act (see {@link #trick}), or to {@code DEAL_OVER} after 8 tricks.
  */
 final class GameStates {
 
@@ -30,6 +31,8 @@ final class GameStates {
     private long dealSeed = DEAL_SEED;
     private long rngCounter;
     private GameState.Score score = GameState.Score.ZERO;
+    private final List<Trick> tricks = new ArrayList<>();
+    private Trick currentTrick;
 
     private GameStates() {
     }
@@ -43,7 +46,7 @@ final class GameStates {
         return this;
     }
 
-    /** {@code seat}'s hand, as card codes such as {@code "JH"}. */
+    /** {@code seat}'s hand, as card codes such as {@code "JH"}: 8 cards minus those the seat played in tricks. */
     GameStates hand(Seat seat, String... codes) {
         hands.put(seat, Arrays.stream(codes).map(Card::parse).toList());
         return this;
@@ -83,6 +86,30 @@ final class GameStates {
         return this;
     }
 
+    /**
+     * A trick led by {@code leader}, its cards played in turn from there. With 4 cards it is appended to the
+     * finished tricks; with 1 to 3 it is the current trick, and must be the last trick given. Its cards count as
+     * held, so no hand may hold them too.
+     */
+    GameStates trick(Seat leader, String... codes) {
+        if (currentTrick != null) {
+            throw new IllegalStateException("the current trick must be the last one");
+        }
+        if (codes.length == 0 || codes.length > Trick.SIZE) {
+            throw new IllegalArgumentException("a trick holds 1 to 4 cards: " + Arrays.toString(codes));
+        }
+        Trick trick = Trick.ledBy(leader);
+        for (String code : codes) {
+            trick = trick.with(Card.parse(code));
+        }
+        if (trick.isComplete()) {
+            tricks.add(trick);
+        } else {
+            currentTrick = trick;
+        }
+        return this;
+    }
+
     GameStates dealSeed(long dealSeed) {
         this.dealSeed = dealSeed;
         return this;
@@ -99,39 +126,70 @@ final class GameStates {
     }
 
     GameState build() {
+        if (contract == null && (!tricks.isEmpty() || currentTrick != null)) {
+            throw new IllegalStateException("tricks need a contract");
+        }
+        List<Trick> allTricks = new ArrayList<>(tricks);
+        if (currentTrick != null) {
+            allTricks.add(currentTrick);
+        }
         Set<Card> chosen = new HashSet<>();
-        hands.values().forEach(hand -> hand.forEach(card -> {
-            if (!chosen.add(card)) {
-                throw new IllegalArgumentException("card in two hands: " + card);
+        Map<Seat, Integer> played = new EnumMap<>(Seat.class);
+        for (Trick trick : allTricks) {
+            for (Trick.Play play : trick.plays()) {
+                hold(chosen, play.card());
+                played.merge(play.seat(), 1, Integer::sum);
             }
-        }));
+        }
+        hands.values().forEach(hand -> hand.forEach(card -> hold(chosen, card)));
         List<Card> rest = Card.DECK.stream().filter(card -> !chosen.contains(card)).toList();
         Map<Seat, List<Card>> dealt = new EnumMap<>(Seat.class);
         Seat seat = dealer.next();
         int next = 0;
         for (int i = 0; i < 4; i++) {
+            int size = 8 - played.getOrDefault(seat, 0);
             if (hands.containsKey(seat)) {
+                if (hands.get(seat).size() != size) {
+                    throw new IllegalArgumentException(seat + " must hold " + size + " cards: " + hands.get(seat));
+                }
                 dealt.put(seat, hands.get(seat));
             } else {
-                int end = Math.min(next + 8, rest.size());
-                dealt.put(seat, rest.subList(next, end));
-                next = end;
+                dealt.put(seat, rest.subList(next, next + size));
+                next += size;
             }
             seat = seat.next();
         }
         int passCount = passes != null ? passes : 0;
-        Phase phase = contract != null ? Phase.PLAYING : Phase.BIDDING;
-        Set<Seat> acting = toAct != null ? toAct : defaultToAct(passCount);
+        Phase phase = contract == null ? Phase.BIDDING
+                : tricks.size() == GameState.TRICKS_PER_DEAL ? Phase.DEAL_OVER : Phase.PLAYING;
+        Set<Seat> acting = toAct != null ? toAct : phase == Phase.DEAL_OVER ? Set.of() : defaultToAct(passCount);
+        Recent recent = new Recent(tricks.isEmpty() ? Optional.empty() : Optional.of(tricks.getLast()),
+                Optional.empty());
         return new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
-                Optional.ofNullable(contract), dealSeed, rngCounter, score);
+                Optional.ofNullable(contract), Optional.ofNullable(currentTrick), tricks, recent, dealSeed,
+                rngCounter, score);
+    }
+
+    private static void hold(Set<Card> held, Card card) {
+        if (!held.add(card)) {
+            throw new IllegalArgumentException("card held twice: " + card);
+        }
     }
 
     /**
-     * The leader once a contract is set; after a double, the doubled-team seats that have not passed (both, as the
-     * builder cannot tell which one passed); else the seat after the last bidder (or dealer) and the passes since.
+     * Once a contract is set, the seat after the last card of the current trick, else the last finished trick's
+     * winner, else the leader (the seat after the dealer); after a double, the doubled-team seats that have not
+     * passed (both, as the builder cannot tell which one passed); else the seat after the last bidder (or dealer)
+     * and the passes since.
      */
     private Set<Seat> defaultToAct(int passCount) {
         if (contract != null) {
+            if (currentTrick != null) {
+                return Set.of(currentTrick.nextSeat());
+            }
+            if (!tricks.isEmpty()) {
+                return Set.of(tricks.getLast().winner(contract.trump()));
+            }
             return Set.of(dealer.next());
         }
         if (doubler != null) {

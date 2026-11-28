@@ -37,4 +37,12 @@ public sealed interface Action {
             Objects.requireNonNull(seat, "seat");
         }
     }
+
+    /** Play {@code card} from the hand (FR-8 to FR-10). */
+    record PlayCard(Seat seat, Card card) implements Action {
+        public PlayCard {
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(card, "card");
+        }
+    }
 }

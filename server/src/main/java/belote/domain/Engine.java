@@ -11,16 +11,20 @@ import java.util.Set;
 import belote.domain.Action.Double;
 import belote.domain.Action.Pass;
 import belote.domain.Action.PlaceBid;
+import belote.domain.Action.PlayCard;
 import belote.domain.Action.Redouble;
 import belote.domain.Decision.Accepted;
 import belote.domain.Decision.Rejected;
 import belote.domain.GameEvent.BidPlaced;
 import belote.domain.GameEvent.BiddingClosed;
+import belote.domain.GameEvent.CardPlayed;
+import belote.domain.GameEvent.DealPlayed;
 import belote.domain.GameEvent.DealStarted;
 import belote.domain.GameEvent.Doubled;
 import belote.domain.GameEvent.Passed;
 import belote.domain.GameEvent.Redealt;
 import belote.domain.GameEvent.Redoubled;
+import belote.domain.GameEvent.TrickWon;
 
 /**
  * The pure rules engine (AD-2): no IO, no clock, randomness only through the {@link Rng} it is given (AD-12).
@@ -58,12 +62,17 @@ public final class Engine {
         if (!legalActions(state, action.seat()).contains(action)) {
             return new Rejected(rejectCode(state, action));
         }
-        return switch (action) {
+        Accepted accepted = switch (action) {
             case PlaceBid bid -> placeBid(state, bid, rng);
             case Pass pass -> pass(state, pass, rng);
             case Double d -> doubleBid(state, d, rng);
             case Redouble redouble -> redouble(state, redouble, rng);
+            case PlayCard play -> playCard(state, play, rng);
         };
+        // every accepted player action is the last move, bids included; auto stays false until entry 2.7
+        Recent.Move move = new Recent.Move(action.seat(), action, false);
+        return new Accepted(withRecent(accepted.state(), accepted.state().recent().withLastMove(move)),
+                accepted.events());
     }
 
     /** Every action {@code seat} may take now; empty when {@code seat} is not in {@code toAct}. */
@@ -73,14 +82,16 @@ public final class Engine {
         }
         return switch (state.phase()) {
             case BIDDING -> biddingActions(state, seat);
-            case PLAYING -> List.of(); // card play comes with entry 2.3
+            case PLAYING -> playActions(state, seat);
+            case DEAL_OVER -> List.of();
         };
     }
 
     /** {@code seat}'s view: its own hand and the public state only (AD-6). */
     public static PlayerView viewFor(GameState state, Seat seat) {
         return new PlayerView(seat, state.hand(seat), state.phase(), state.dealer(), state.toAct(), state.bids(),
-                state.doubler(), state.contract(), state.score(), legalActions(state, seat));
+                state.doubler(), state.contract(), state.currentTrick(), state.recent(), state.score(),
+                legalActions(state, seat));
     }
 
     // --- bidding ---------------------------------------------------------------------------------------------
@@ -115,7 +126,7 @@ public final class Engine {
         return List.copyOf(actions);
     }
 
-    private static Decision placeBid(GameState state, PlaceBid action, Rng rng) {
+    private static Accepted placeBid(GameState state, PlaceBid action, Rng rng) {
         Bid bid = new Bid(action.seat(), action.value(), action.trump());
         List<Bid> bids = new ArrayList<>(state.bids());
         bids.add(bid);
@@ -124,14 +135,14 @@ public final class Engine {
     }
 
     /** Both doubled-team seats may then speak, in no fixed order (author's decision on FR-5). */
-    private static Decision doubleBid(GameState state, Double action, Rng rng) {
+    private static Accepted doubleBid(GameState state, Double action, Rng rng) {
         Seat bidder = state.lastBid().orElseThrow().seat();
         Set<Seat> doubled = EnumSet.of(bidder, bidder.partner());
         GameState next = bidding(state, doubled, state.bids(), Optional.of(action.seat()), 0, rng);
         return new Accepted(next, List.of(new Doubled(action.seat())));
     }
 
-    private static Decision redouble(GameState state, Redouble action, Rng rng) {
+    private static Accepted redouble(GameState state, Redouble action, Rng rng) {
         Contract contract = Contract.of(state.lastBid().orElseThrow(), Contract.Level.REDOUBLED);
         return new Accepted(closed(state, state.passesSinceLastBid(), contract, rng),
                 List.of(new Redoubled(action.seat()), new BiddingClosed(contract)));
@@ -141,7 +152,7 @@ public final class Engine {
      * Closes after three passes following a bid, or once both doubled-team seats have passed after a double (FR-6).
      * After a double, a seat that passes leaves {@code toAct} and has nothing left to do.
      */
-    private static Decision pass(GameState state, Pass action, Rng rng) {
+    private static Accepted pass(GameState state, Pass action, Rng rng) {
         int passes = state.passesSinceLastBid() + 1;
         Optional<Bid> last = state.lastBid();
         if (state.doubler().isPresent()) {
@@ -173,14 +184,102 @@ public final class Engine {
     private static GameState bidding(GameState state, Set<Seat> toAct, List<Bid> bids, Optional<Seat> doubler,
             int passes, Rng rng) {
         return new GameState(Phase.BIDDING, state.dealer(), state.hands(), toAct, bids, doubler, passes,
-                Optional.empty(), state.dealSeed(), rng.counter(), state.score());
+                Optional.empty(), Optional.empty(), List.of(), state.recent(), state.dealSeed(), rng.counter(),
+                state.score());
     }
 
     /** Bidding is over: the seat after the dealer leads (FR-7). */
     private static GameState closed(GameState state, int passes, Contract contract, Rng rng) {
         return new GameState(Phase.PLAYING, state.dealer(), state.hands(), Set.of(state.dealer().next()),
-                state.bids(), state.doubler(), passes, Optional.of(contract), state.dealSeed(), rng.counter(),
-                state.score());
+                state.bids(), state.doubler(), passes, Optional.of(contract), Optional.empty(), List.of(),
+                state.recent(), state.dealSeed(), rng.counter(), state.score());
+    }
+
+    // --- card play -------------------------------------------------------------------------------------------
+
+    /** A {@link PlayCard} for each legal card of {@code seat}'s hand, in hand order (FR-8 to FR-10). */
+    private static List<Action> playActions(GameState state, Seat seat) {
+        Suit trump = state.contract().orElseThrow().trump();
+        List<Action> actions = new ArrayList<>();
+        for (Card card : legalCards(state.hand(seat), state.currentTrick(), seat, trump)) {
+            actions.add(new PlayCard(seat, card));
+        }
+        return List.copyOf(actions);
+    }
+
+    /**
+     * The cards {@code seat} may play into {@code trick}. Leading: any card. Holding the led suit: that suit, and
+     * at trump a higher trump when held (FR-9). Otherwise: any card when the partner is master of the trick; else a
+     * trump, higher than every trump on the table when one is held, lower otherwise (pisser); else any card (FR-8).
+     */
+    private static List<Card> legalCards(List<Card> hand, Optional<Trick> trick, Seat seat, Suit trump) {
+        if (trick.isEmpty()) {
+            return hand;
+        }
+        Trick current = trick.get();
+        Suit led = current.ledSuit();
+        List<Card> following = hand.stream().filter(card -> card.suit() == led).toList();
+        if (!following.isEmpty()) {
+            return led == trump ? climbing(following, current, trump) : following;
+        }
+        if (current.winner(trump) == seat.partner()) {
+            return hand;
+        }
+        List<Card> trumps = hand.stream().filter(card -> card.suit() == trump).toList();
+        return trumps.isEmpty() ? hand : climbing(trumps, current, trump);
+    }
+
+    /** The {@code trumps} above every trump on the table when one of them is, else all of them. */
+    private static List<Card> climbing(List<Card> trumps, Trick trick, Suit trump) {
+        int highest = trick.plays().stream().map(Trick.Play::card).filter(card -> card.suit() == trump)
+                .mapToInt(card -> card.rank().trumpStrength()).max().orElse(-1);
+        List<Card> above = trumps.stream().filter(card -> card.rank().trumpStrength() > highest).toList();
+        return above.isEmpty() ? trumps : above;
+    }
+
+    /**
+     * Plays the card into the current trick. A complete trick goes to its winner, who leads the next one (FR-7);
+     * the eighth ends the deal. Draws nothing from {@code rng}.
+     */
+    private static Accepted playCard(GameState state, PlayCard action, Rng rng) {
+        Suit trump = state.contract().orElseThrow().trump();
+        Map<Seat, List<Card>> hands = new EnumMap<>(state.hands());
+        List<Card> hand = new ArrayList<>(hands.get(action.seat()));
+        hand.remove(action.card());
+        hands.put(action.seat(), hand);
+        Trick trick = state.currentTrick().orElse(Trick.ledBy(action.seat())).with(action.card());
+        List<GameEvent> events = new ArrayList<>();
+        events.add(new CardPlayed(action.seat(), action.card()));
+        if (!trick.isComplete()) {
+            GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.nextSeat()), Optional.of(trick),
+                    state.tricks(), state.recent(), rng);
+            return new Accepted(next, events);
+        }
+        List<Trick> tricks = new ArrayList<>(state.tricks());
+        tricks.add(trick);
+        events.add(new TrickWon(trick));
+        Recent recent = state.recent().withLastTrick(trick);
+        if (tricks.size() == GameState.TRICKS_PER_DEAL) {
+            events.add(new DealPlayed());
+            GameState over = played(state, Phase.DEAL_OVER, hands, Set.of(), Optional.empty(), tricks, recent, rng);
+            return new Accepted(over, events);
+        }
+        GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.winner(trump)), Optional.empty(), tricks,
+                recent, rng);
+        return new Accepted(next, events);
+    }
+
+    private static GameState played(GameState state, Phase phase, Map<Seat, List<Card>> hands, Set<Seat> toAct,
+            Optional<Trick> currentTrick, List<Trick> tricks, Recent recent, Rng rng) {
+        return new GameState(phase, state.dealer(), hands, toAct, state.bids(), state.doubler(),
+                state.passesSinceLastBid(), state.contract(), currentTrick, tricks, recent, state.dealSeed(),
+                rng.counter(), state.score());
+    }
+
+    private static GameState withRecent(GameState state, Recent recent) {
+        return new GameState(state.phase(), state.dealer(), state.hands(), state.toAct(), state.bids(),
+                state.doubler(), state.passesSinceLastBid(), state.contract(), state.currentTrick(), state.tricks(),
+                recent, state.dealSeed(), state.rngCounter(), state.score());
     }
 
     /** Rejection code for an action not in {@code legalActions}, by the precedence documented on {@link RejectCode}. */
@@ -188,10 +287,11 @@ public final class Engine {
         if (!state.toAct().contains(action.seat())) {
             return RejectCode.NOT_YOUR_TURN;
         }
-        if (state.phase() != Phase.BIDDING) {
-            return RejectCode.WRONG_PHASE; // bids, passes, doubles and redoubles are only offered while bidding
+        if (action instanceof PlayCard) {
+            return state.phase() == Phase.PLAYING ? RejectCode.ILLEGAL_CARD : RejectCode.WRONG_PHASE;
         }
-        return RejectCode.ILLEGAL_BID;
+        // bids, passes, doubles and redoubles are only offered while bidding
+        return state.phase() == Phase.BIDDING ? RejectCode.ILLEGAL_BID : RejectCode.WRONG_PHASE;
     }
 
     // --- dealing ---------------------------------------------------------------------------------------------
@@ -217,6 +317,6 @@ public final class Engine {
             seat = seat.next();
         }
         return new GameState(Phase.BIDDING, dealer, hands, Set.of(dealer.next()), List.of(), Optional.empty(), 0,
-                Optional.empty(), dealSeed, rng.counter(), score);
+                Optional.empty(), Optional.empty(), List.of(), Recent.NONE, dealSeed, rng.counter(), score);
     }
 }

@@ -16,14 +16,18 @@ import java.util.Set;
  * @param phase              phase of the current deal
  * @param dealer             dealer of the current deal
  * @param hands              each seat's cards
- * @param toAct              the seats whose turn it is, never empty: the next speaker while bidding, or after a
- *                           double the doubled-team seats that have not passed yet (in no fixed order); the leader
- *                           once bidding closes
+ * @param toAct              the seats whose turn it is: the next speaker while bidding, or after a double the
+ *                           doubled-team seats that have not passed yet (in no fixed order); during play the seat
+ *                           to play. Empty iff no seat can act, which for now is only {@code DEAL_OVER}
  * @param bids               bids of the current deal, oldest first
  * @param doubler            the seat that doubled the last bid, empty until a double (FR-5)
  * @param passesSinceLastBid passes in a row since the last bid or double, or since the deal started when there is
  *                           none
  * @param contract           the contract, once bidding has closed
+ * @param currentTrick       the trick being played, with 1 to 3 cards; empty between tricks (no card led yet)
+ *                           and outside play
+ * @param tricks             the complete tricks of the current deal, in order
+ * @param recent             the last complete trick and the last accepted move, shown to every seat
  * @param dealSeed           seed of the current deal (AD-12)
  * @param rngCounter         draws already made from {@code Rng.of(dealSeed, 0)}
  * @param score              cumulated game score
@@ -37,20 +41,36 @@ public record GameState(
         Optional<Seat> doubler,
         int passesSinceLastBid,
         Optional<Contract> contract,
+        Optional<Trick> currentTrick,
+        List<Trick> tricks,
+        Recent recent,
         long dealSeed,
         long rngCounter,
         Score score) {
+
+    /** Tricks in a deal: 8 cards per hand. */
+    public static final int TRICKS_PER_DEAL = 8;
+    /** Points of the last trick, the dix de der (FR-12). */
+    public static final int DIX_DE_DER = 10;
 
     public GameState {
         Objects.requireNonNull(phase, "phase");
         Objects.requireNonNull(dealer, "dealer");
         Objects.requireNonNull(toAct, "toAct");
-        if (toAct.isEmpty()) {
-            throw new IllegalArgumentException("no seat to act");
+        if (toAct.isEmpty() != (phase == Phase.DEAL_OVER)) {
+            throw new IllegalArgumentException("toAct " + toAct + " in phase " + phase);
         }
-        toAct = Collections.unmodifiableSet(EnumSet.copyOf(toAct)); // EnumSet: seats always iterate N, E, S, W
+        Set<Seat> seats = EnumSet.noneOf(Seat.class); // EnumSet: seats always iterate N, E, S, W
+        seats.addAll(toAct);
+        toAct = Collections.unmodifiableSet(seats);
         Objects.requireNonNull(doubler, "doubler");
         Objects.requireNonNull(contract, "contract");
+        Objects.requireNonNull(currentTrick, "currentTrick");
+        Objects.requireNonNull(recent, "recent");
+        tricks = List.copyOf(tricks);
+        if (currentTrick.filter(trick -> trick.plays().isEmpty() || trick.isComplete()).isPresent()) {
+            throw new IllegalArgumentException("the current trick holds 1 to 3 cards: " + currentTrick);
+        }
         Objects.requireNonNull(score, "score");
         EnumMap<Seat, List<Card>> copy = new EnumMap<>(Seat.class);
         for (Seat seat : Seat.values()) {
@@ -69,6 +89,27 @@ public record GameState(
 
     public Optional<Bid> lastBid() {
         return bids.isEmpty() ? Optional.empty() : Optional.of(bids.getLast());
+    }
+
+    /**
+     * Card points of the tricks {@code team} won in this deal, plus the 10 of the dix de der when it won the eighth
+     * trick (FR-12). Both teams total 162 once the deal is played out. Not rounded: entry 2.5 rounds and scores.
+     */
+    public int cardPoints(Team team) {
+        if (contract.isEmpty()) {
+            return 0;
+        }
+        Suit trump = contract.get().trump();
+        int points = 0;
+        for (Trick trick : tricks) {
+            if (trick.winner(trump).team() == team) {
+                points += trick.points(trump);
+            }
+        }
+        if (tricks.size() == TRICKS_PER_DEAL && tricks.getLast().winner(trump).team() == team) {
+            points += DIX_DE_DER;
+        }
+        return points;
     }
 
     /** Cumulated points of each team. */

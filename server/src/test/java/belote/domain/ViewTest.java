@@ -64,7 +64,7 @@ class ViewTest {
         assertThat(components).noneMatch(name -> name.toLowerCase().contains("seed"))
                 .noneMatch(name -> name.toLowerCase().contains("counter"))
                 .noneMatch(name -> name.toLowerCase().contains("rng"))
-                .doesNotContain("hands");
+                .doesNotContain("hands", "tricks");
 
         for (long seed = 0; seed < 20; seed++) {
             GameState state = Engine.newGame(seed);
