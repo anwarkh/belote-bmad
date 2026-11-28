@@ -220,7 +220,7 @@ class CardPlayTest {
         assertThat(led.events()).containsExactly(new CardPlayed(Seat.W, Card.parse("AS")));
         assertThat(led.state().recent())
                 .isEqualTo(new Recent(Optional.empty(),
-                        Optional.of(new Recent.Move(Seat.W, play(Seat.W, "AS"), false))));
+                        Optional.of(new Recent.Move(Seat.W, play(Seat.W, "AS"), false)), Optional.empty()));
         assertThat(led.state().currentTrick()).contains(trick(Seat.W, "AS"));
         assertThat(led.state().toAct()).containsExactly(Seat.S);
 
@@ -229,7 +229,7 @@ class CardPlayTest {
         Accepted fourth = assertAccepted(state, play(Seat.N, "7C"));
         Trick complete = trick(Seat.W, "AS", "7H", "7D", "7C");
         assertThat(fourth.state().recent()).isEqualTo(new Recent(Optional.of(complete),
-                Optional.of(new Recent.Move(Seat.N, play(Seat.N, "7C"), false))));
+                Optional.of(new Recent.Move(Seat.N, play(Seat.N, "7C"), false)), Optional.empty()));
         assertThat(fourth.state().currentTrick()).isEmpty();
         assertThat(fourth.state().toAct()).containsExactly(Seat.S); // S trumped
         assertRejected(fourth.state(), play(Seat.N, "8C"), RejectCode.NOT_YOUR_TURN);

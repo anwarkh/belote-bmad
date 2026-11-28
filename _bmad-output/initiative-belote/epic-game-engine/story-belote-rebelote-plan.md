@@ -3,14 +3,14 @@ title: 'Belote-rebelote'
 type: 'feature'
 ticket: '4'
 created: '2026-11-28'
-status: 'ready-for-dev'
-baseline_revision: ''
+status: 'built'
+baseline_revision: '048c11ffb4c4e7b0b87db7c0ca3dc977670345dc'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/_bmad-output/initiative-belote/prd-belote-contree/prd-belote-contree.md'
@@ -63,11 +63,11 @@ Trump ♥. "Holder" means a seat dealt both K♥ and Q♥.
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `server/src/main/java/belote/domain/{Declaration,Action,GameEvent,Recent,GameState}.java` -- the types above -- FR-11.
-- [ ] `server/src/main/java/belote/domain/Engine.java` -- declaration variants in `playActions`; record in `playCard` -- FR-11, precisions-regles.
-- [ ] `server/src/test/java/belote/domain/GameStates.java` -- `declared(...)`.
-- [ ] `server/src/test/java/belote/domain/BeloteTest.java` -- one test per matrix row, each with the accepted action and a refused one with its code.
-- [ ] `server/src/test/java/belote/domain/{PlaySweepTest,BiddingTest}.java` -- candidates with declarations. The sweep picks declarations at random among the legal ones, and asserts that at least one deal reaches `belotePoints` = 20.
+- [x] `server/src/main/java/belote/domain/{Declaration,Action,GameEvent,Recent,GameState}.java` -- the types above -- FR-11.
+- [x] `server/src/main/java/belote/domain/Engine.java` -- declaration variants in `playActions`; record in `playCard` -- FR-11, precisions-regles.
+- [x] `server/src/test/java/belote/domain/GameStates.java` -- `declared(...)`.
+- [x] `server/src/test/java/belote/domain/BeloteTest.java` -- one test per matrix row, each with the accepted action and a refused one with its code.
+- [x] `server/src/test/java/belote/domain/{PlaySweepTest,BiddingTest}.java` -- candidates with declarations. The sweep picks declarations at random among the legal ones, and asserts that at least one deal reaches `belotePoints` = 20.
 
 **Acceptance Criteria:**
 - Given random play with declarations from many seeds, when the sweep runs, then every candidate is accepted iff it is in `legalActions`, and in every deal `belotePoints(NS) + belotePoints(EW)` is 0 or 20.
@@ -78,6 +78,15 @@ Trump ♥. "Holder" means a seat dealt both K♥ and Q♥.
 ## Plan Change Log
 
 ## Review Triage Log
+
+Pass 1 (quick): 3 low patched, 1 low rejected. No unmet AC, no broken rule, no functional bug.
+
+| # | Finding | Verdict | Route | Evidence |
+|---|---------|---------|-------|----------|
+| 1 | `PlaySweepTest.assertDealOver`: `belotePoints(NS) + belotePoints(EW) ∈ {0, 20}` can never fail, so the team mapping is not checked | low | patch | Only the seat dealt both cards can make both declarations, so the sum is never 40. The sweep now checks that a team has 20 iff one of its seats played K and Q of trump with BELOTE then REBELOTE. |
+| 2 | `BeloteTest`: rebelote tested only in the K-then-Q order | low | patch | The engine is symmetric (`other` = the other rank), so this is a coverage gap. Added Q♥ BELOTE then K♥ REBELOTE (BELOTE on K♥ refused). |
+| 3 | `Engine.hasPlayed`: the `currentTrick` branch can never be true | low | patch | Only the seat to act calls it, and a seat plays once per trick. Branch and Javadoc phrase removed. |
+| 4 | `GameState` does not check that `declarations` is empty without a contract | low | rejected | `bidding`, `closed` and `deal` reset it to `List.of()`, so the state is unreachable. The fix adds a guard. |
 
 ## Design Notes
 
@@ -93,3 +102,5 @@ Only one seat can hold both cards, so at most one team can reach 20. FR-15 (2.5)
 **Commands:**
 - `cd server && mvn -q -Dmaven.repo.local=D:/cache/m2 package` -- expected: BUILD SUCCESS, all tests green
 - `docker compose -f deploy/compose.yaml build app` -- expected: image builds with tests green (skip and report if Docker Desktop does not answer)
+
+**Result (2026-11-28, after the review patches):** `mvn package` BUILD SUCCESS, 154 tests and 0 failures (`BeloteTest` 11, `PlaySweepTest` green, including the team check on the 20 points). No line over 120 characters in `belote.domain`. `docker compose build app` builds the image, and its `mvn -B -q package` stage runs the tests.

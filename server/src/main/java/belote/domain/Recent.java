@@ -4,15 +4,16 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * What just happened, shown to every seat: the last complete trick of the deal and the last accepted move. Entries
- * 2.4 and 2.5 add the belote and the deal result here.
+ * What just happened, shown to every seat: the last complete trick of the deal, the last accepted move and the last
+ * belote or rebelote of the deal. Entry 2.5 adds the deal result.
  *
  * @param lastTrick the last complete trick of the current deal, empty before the first one is complete
  * @param lastMove  the last accepted player action, bids included, empty at the start of a game
+ * @param belote    the last belote or rebelote declared in the current deal, empty before the first one
  */
-public record Recent(Optional<Trick> lastTrick, Optional<Move> lastMove) {
+public record Recent(Optional<Trick> lastTrick, Optional<Move> lastMove, Optional<Declared> belote) {
 
-    public static final Recent NONE = new Recent(Optional.empty(), Optional.empty());
+    public static final Recent NONE = new Recent(Optional.empty(), Optional.empty(), Optional.empty());
 
     /**
      * An accepted action by {@code seat}.
@@ -26,16 +27,32 @@ public record Recent(Optional<Trick> lastTrick, Optional<Move> lastMove) {
         }
     }
 
+    /** {@code seat} declared belote or rebelote (FR-11); never {@link Declaration#NONE}. */
+    public record Declared(Seat seat, Declaration declaration) {
+        public Declared {
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(declaration, "declaration");
+            if (declaration == Declaration.NONE) {
+                throw new IllegalArgumentException("NONE is not a declaration");
+            }
+        }
+    }
+
     public Recent {
         Objects.requireNonNull(lastTrick, "lastTrick");
         Objects.requireNonNull(lastMove, "lastMove");
+        Objects.requireNonNull(belote, "belote");
     }
 
     public Recent withLastTrick(Trick trick) {
-        return new Recent(Optional.of(trick), lastMove);
+        return new Recent(Optional.of(trick), lastMove, belote);
     }
 
     public Recent withLastMove(Move move) {
-        return new Recent(lastTrick, Optional.of(move));
+        return new Recent(lastTrick, Optional.of(move), belote);
+    }
+
+    public Recent withBelote(Declared declared) {
+        return new Recent(lastTrick, lastMove, Optional.of(declared));
     }
 }

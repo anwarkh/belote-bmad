@@ -28,6 +28,10 @@ public sealed interface GameEvent {
     record Redealt(Seat newDealer) implements GameEvent {
     }
 
+    /** {@code seat} declared belote or rebelote (FR-11). Emitted right before the {@link CardPlayed} of that card. */
+    record Declared(Seat seat, Declaration declaration) implements GameEvent {
+    }
+
     /** {@code seat} played {@code card} into the current trick. */
     record CardPlayed(Seat seat, Card card) implements GameEvent {
     }

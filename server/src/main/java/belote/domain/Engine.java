@@ -20,6 +20,7 @@ import belote.domain.GameEvent.BiddingClosed;
 import belote.domain.GameEvent.CardPlayed;
 import belote.domain.GameEvent.DealPlayed;
 import belote.domain.GameEvent.DealStarted;
+import belote.domain.GameEvent.Declared;
 import belote.domain.GameEvent.Doubled;
 import belote.domain.GameEvent.Passed;
 import belote.domain.GameEvent.Redealt;
@@ -184,27 +185,46 @@ public final class Engine {
     private static GameState bidding(GameState state, Set<Seat> toAct, List<Bid> bids, Optional<Seat> doubler,
             int passes, Rng rng) {
         return new GameState(Phase.BIDDING, state.dealer(), state.hands(), toAct, bids, doubler, passes,
-                Optional.empty(), Optional.empty(), List.of(), state.recent(), state.dealSeed(), rng.counter(),
-                state.score());
+                Optional.empty(), Optional.empty(), List.of(), List.of(), state.recent(), state.dealSeed(),
+                rng.counter(), state.score());
     }
 
     /** Bidding is over: the seat after the dealer leads (FR-7). */
     private static GameState closed(GameState state, int passes, Contract contract, Rng rng) {
         return new GameState(Phase.PLAYING, state.dealer(), state.hands(), Set.of(state.dealer().next()),
-                state.bids(), state.doubler(), passes, Optional.of(contract), Optional.empty(), List.of(),
+                state.bids(), state.doubler(), passes, Optional.of(contract), Optional.empty(), List.of(), List.of(),
                 state.recent(), state.dealSeed(), rng.counter(), state.score());
     }
 
     // --- card play -------------------------------------------------------------------------------------------
 
-    /** A {@link PlayCard} for each legal card of {@code seat}'s hand, in hand order (FR-8 to FR-10). */
+    /**
+     * A {@link PlayCard} for each legal card of {@code seat}'s hand, in hand order (FR-8 to FR-10). A legal trump king
+     * or queen also comes with {@code BELOTE} when the other card of the pair is still in the hand, or with
+     * {@code REBELOTE} when the seat already played it in this deal, belote declared or not (FR-11,
+     * precisions-regles).
+     */
     private static List<Action> playActions(GameState state, Seat seat) {
         Suit trump = state.contract().orElseThrow().trump();
         List<Action> actions = new ArrayList<>();
         for (Card card : legalCards(state.hand(seat), state.currentTrick(), seat, trump)) {
             actions.add(new PlayCard(seat, card));
+            if (card.suit() == trump && (card.rank() == Rank.KING || card.rank() == Rank.QUEEN)) {
+                Card other = new Card(card.rank() == Rank.KING ? Rank.QUEEN : Rank.KING, trump);
+                if (state.hand(seat).contains(other)) {
+                    actions.add(new PlayCard(seat, card, Declaration.BELOTE));
+                } else if (hasPlayed(state, seat, other)) {
+                    actions.add(new PlayCard(seat, card, Declaration.REBELOTE));
+                }
+            }
         }
         return List.copyOf(actions);
+    }
+
+    /** Whether {@code seat} played {@code card} in this deal, in a finished trick. */
+    private static boolean hasPlayed(GameState state, Seat seat, Card card) {
+        Trick.Play play = new Trick.Play(seat, card);
+        return state.tricks().stream().anyMatch(trick -> trick.plays().contains(play));
     }
 
     /**
@@ -238,8 +258,8 @@ public final class Engine {
     }
 
     /**
-     * Plays the card into the current trick. A complete trick goes to its winner, who leads the next one (FR-7);
-     * the eighth ends the deal. Draws nothing from {@code rng}.
+     * Plays the card into the current trick, recording its declaration if any (FR-11). A complete trick goes to its
+     * winner, who leads the next one (FR-7); the eighth ends the deal. Draws nothing from {@code rng}.
      */
     private static Accepted playCard(GameState state, PlayCard action, Rng rng) {
         Suit trump = state.contract().orElseThrow().trump();
@@ -249,37 +269,47 @@ public final class Engine {
         hands.put(action.seat(), hand);
         Trick trick = state.currentTrick().orElse(Trick.ledBy(action.seat())).with(action.card());
         List<GameEvent> events = new ArrayList<>();
+        List<Recent.Declared> declarations = new ArrayList<>(state.declarations());
+        Recent recent = state.recent();
+        if (action.declaration() != Declaration.NONE) {
+            Recent.Declared declared = new Recent.Declared(action.seat(), action.declaration());
+            declarations.add(declared);
+            recent = recent.withBelote(declared);
+            events.add(new Declared(action.seat(), action.declaration()));
+        }
         events.add(new CardPlayed(action.seat(), action.card()));
         if (!trick.isComplete()) {
             GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.nextSeat()), Optional.of(trick),
-                    state.tricks(), state.recent(), rng);
+                    state.tricks(), declarations, recent, rng);
             return new Accepted(next, events);
         }
         List<Trick> tricks = new ArrayList<>(state.tricks());
         tricks.add(trick);
         events.add(new TrickWon(trick));
-        Recent recent = state.recent().withLastTrick(trick);
+        recent = recent.withLastTrick(trick);
         if (tricks.size() == GameState.TRICKS_PER_DEAL) {
             events.add(new DealPlayed());
-            GameState over = played(state, Phase.DEAL_OVER, hands, Set.of(), Optional.empty(), tricks, recent, rng);
+            GameState over = played(state, Phase.DEAL_OVER, hands, Set.of(), Optional.empty(), tricks,
+                    declarations, recent, rng);
             return new Accepted(over, events);
         }
         GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.winner(trump)), Optional.empty(), tricks,
-                recent, rng);
+                declarations, recent, rng);
         return new Accepted(next, events);
     }
 
     private static GameState played(GameState state, Phase phase, Map<Seat, List<Card>> hands, Set<Seat> toAct,
-            Optional<Trick> currentTrick, List<Trick> tricks, Recent recent, Rng rng) {
+            Optional<Trick> currentTrick, List<Trick> tricks, List<Recent.Declared> declarations, Recent recent,
+            Rng rng) {
         return new GameState(phase, state.dealer(), hands, toAct, state.bids(), state.doubler(),
-                state.passesSinceLastBid(), state.contract(), currentTrick, tricks, recent, state.dealSeed(),
-                rng.counter(), state.score());
+                state.passesSinceLastBid(), state.contract(), currentTrick, tricks, declarations, recent,
+                state.dealSeed(), rng.counter(), state.score());
     }
 
     private static GameState withRecent(GameState state, Recent recent) {
         return new GameState(state.phase(), state.dealer(), state.hands(), state.toAct(), state.bids(),
                 state.doubler(), state.passesSinceLastBid(), state.contract(), state.currentTrick(), state.tricks(),
-                recent, state.dealSeed(), state.rngCounter(), state.score());
+                state.declarations(), recent, state.dealSeed(), state.rngCounter(), state.score());
     }
 
     /** Rejection code for an action not in {@code legalActions}, by the precedence documented on {@link RejectCode}. */
@@ -317,6 +347,6 @@ public final class Engine {
             seat = seat.next();
         }
         return new GameState(Phase.BIDDING, dealer, hands, Set.of(dealer.next()), List.of(), Optional.empty(), 0,
-                Optional.empty(), Optional.empty(), List.of(), Recent.NONE, dealSeed, rng.counter(), score);
+                Optional.empty(), Optional.empty(), List.of(), List.of(), Recent.NONE, dealSeed, rng.counter(), score);
     }
 }

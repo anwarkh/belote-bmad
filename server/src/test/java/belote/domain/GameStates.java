@@ -33,6 +33,7 @@ final class GameStates {
     private GameState.Score score = GameState.Score.ZERO;
     private final List<Trick> tricks = new ArrayList<>();
     private Trick currentTrick;
+    private final List<Recent.Declared> declarations = new ArrayList<>();
 
     private GameStates() {
     }
@@ -110,6 +111,16 @@ final class GameStates {
         return this;
     }
 
+    /**
+     * {@code seat} declared {@code declaration} in this deal, after the declarations already given. The builder does
+     * not check it against the tricks: give the trick that holds the declared card too. The last one given is
+     * {@code recent.belote}.
+     */
+    GameStates declared(Seat seat, Declaration declaration) {
+        declarations.add(new Recent.Declared(seat, declaration));
+        return this;
+    }
+
     GameStates dealSeed(long dealSeed) {
         this.dealSeed = dealSeed;
         return this;
@@ -163,11 +174,14 @@ final class GameStates {
         Phase phase = contract == null ? Phase.BIDDING
                 : tricks.size() == GameState.TRICKS_PER_DEAL ? Phase.DEAL_OVER : Phase.PLAYING;
         Set<Seat> acting = toAct != null ? toAct : phase == Phase.DEAL_OVER ? Set.of() : defaultToAct(passCount);
+        if (contract == null && !declarations.isEmpty()) {
+            throw new IllegalStateException("declarations need a contract");
+        }
         Recent recent = new Recent(tricks.isEmpty() ? Optional.empty() : Optional.of(tricks.getLast()),
-                Optional.empty());
+                Optional.empty(), declarations.isEmpty() ? Optional.empty() : Optional.of(declarations.getLast()));
         return new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
-                Optional.ofNullable(contract), Optional.ofNullable(currentTrick), tricks, recent, dealSeed,
-                rngCounter, score);
+                Optional.ofNullable(contract), Optional.ofNullable(currentTrick), tricks, declarations, recent,
+                dealSeed, rngCounter, score);
     }
 
     private static void hold(Set<Card> held, Card card) {

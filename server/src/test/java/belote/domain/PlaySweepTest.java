@@ -13,9 +13,10 @@ import belote.domain.Action.PlayCard;
 import belote.domain.Decision.Accepted;
 
 /**
- * Whole deals played from many seeds by random choice among {@code legalActions}, bidding included. At every state,
- * every candidate (a card play of each of the 32 cards and every bidding action, for every seat) is accepted iff it
- * is legal; every deal played out totals 162 card points over 8 tricks (FR-7 to FR-10, FR-12).
+ * Whole deals played from many seeds by random choice among {@code legalActions}, bidding included, declarations
+ * favoured when offered. At every state, every candidate (a card play of each of the 32 cards with each declaration
+ * and every bidding action, for every seat) is accepted iff it is legal; every deal played out totals 162 card
+ * points over 8 tricks, and 0 or 20 belote points (FR-7 to FR-12).
  */
 class PlaySweepTest {
 
@@ -25,6 +26,7 @@ class PlaySweepTest {
     void decideAcceptsExactlyTheLegalActionsThroughWholeDeals() {
         int dealsOver = 0;
         int playStates = 0;
+        int beloteDeals = 0;
         for (long seed = 0; seed < SEEDS; seed++) {
             GameState state = Engine.newGame(seed);
             Rng chooser = Rng.of(seed ^ 0x2545F4914F6CDD1DL, 0);
@@ -38,16 +40,29 @@ class PlaySweepTest {
                 Seat seat = toAct.get(chooser.nextInt(toAct.size()));
                 List<Action> legal = Engine.legalActions(state, seat);
                 assertThat(legal).as("legal actions of %s on %s", seat, state).isNotEmpty();
-                state = ((Accepted) Engine.decide(state, legal.get(chooser.nextInt(legal.size())), rngOf(state)))
-                        .state();
+                state = ((Accepted) Engine.decide(state, choose(legal, chooser), rngOf(state))).state();
             }
             assertThat(state.phase()).as("seed %d", seed).isEqualTo(Phase.DEAL_OVER);
             assertCandidates(state);
             assertDealOver(state);
             dealsOver++;
+            if (state.belotePoints(Team.NS) + state.belotePoints(Team.EW) == GameState.BELOTE_POINTS) {
+                beloteDeals++;
+            }
         }
         assertThat(dealsOver).isEqualTo(SEEDS);
+        assertThat(beloteDeals).as("deals with a belote-rebelote").isPositive();
         assertThat(playStates).isGreaterThanOrEqualTo(SEEDS * 32);
+    }
+
+    /** A declared play, picked at random among the declared ones, 3 times in 4 when one is legal; else any action. */
+    private static Action choose(List<Action> legal, Rng chooser) {
+        List<Action> declared = legal.stream()
+                .filter(action -> action instanceof PlayCard play && play.declaration() != Declaration.NONE).toList();
+        if (!declared.isEmpty() && chooser.nextInt(4) != 0) {
+            return declared.get(chooser.nextInt(declared.size()));
+        }
+        return legal.get(chooser.nextInt(legal.size()));
     }
 
     private static void assertCandidates(GameState state) {
@@ -63,6 +78,16 @@ class PlaySweepTest {
             if (state.phase() == Phase.PLAYING) {
                 assertThat(legal).allMatch(PlayCard.class::isInstance)
                         .allMatch(action -> state.hand(seat).contains(((PlayCard) action).card()));
+                // a declared play is a variant of a legal plain play, on the trump king or queen only (FR-11)
+                Suit trump = state.contract().orElseThrow().trump();
+                for (Action action : legal) {
+                    PlayCard play = (PlayCard) action;
+                    if (play.declaration() != Declaration.NONE) {
+                        assertThat(legal).contains(new PlayCard(seat, play.card()));
+                        assertThat(play.card().suit()).isEqualTo(trump);
+                        assertThat(play.card().rank()).isIn(Rank.KING, Rank.QUEEN);
+                    }
+                }
             }
         }
     }
@@ -101,6 +126,23 @@ class PlaySweepTest {
         }
         assertThat(state.tricks().getFirst().leader()).isEqualTo(state.dealer().next());
         assertThat(state.cardPoints(Team.NS) + state.cardPoints(Team.EW)).isEqualTo(162);
+        // 20 for a team iff one of its seats played the trump king and queen, declaring belote then rebelote
+        Card king = new Card(Rank.KING, trump);
+        Card queen = new Card(Rank.QUEEN, trump);
+        for (Team team : Team.values()) {
+            boolean earned = false;
+            for (Seat seat : Seat.values()) {
+                List<Card> cards = new ArrayList<>();
+                state.tricks().forEach(trick -> trick.plays().stream().filter(play -> play.seat() == seat)
+                        .forEach(play -> cards.add(play.card())));
+                List<Declaration> declared = state.declarations().stream()
+                        .filter(declaration -> declaration.seat() == seat).map(Recent.Declared::declaration).toList();
+                earned |= seat.team() == team && cards.contains(king) && cards.contains(queen)
+                        && declared.equals(List.of(Declaration.BELOTE, Declaration.REBELOTE));
+            }
+            assertThat(state.belotePoints(team)).as("%s on %s", team, state.declarations())
+                    .isEqualTo(earned ? GameState.BELOTE_POINTS : 0);
+        }
         assertThat(state.recent().lastTrick()).contains(state.tricks().getLast());
     }
 }

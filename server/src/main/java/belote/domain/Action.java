@@ -38,11 +38,20 @@ public sealed interface Action {
         }
     }
 
-    /** Play {@code card} from the hand (FR-8 to FR-10). */
-    record PlayCard(Seat seat, Card card) implements Action {
+    /**
+     * Play {@code card} from the hand (FR-8 to FR-10), declaring {@code declaration} with it: belote or rebelote on a
+     * card of the trump king-queen pair (FR-11), else {@link Declaration#NONE}.
+     */
+    record PlayCard(Seat seat, Card card, Declaration declaration) implements Action {
         public PlayCard {
             Objects.requireNonNull(seat, "seat");
             Objects.requireNonNull(card, "card");
+            Objects.requireNonNull(declaration, "declaration");
+        }
+
+        /** Plays {@code card} without declaring anything. */
+        public PlayCard(Seat seat, Card card) {
+            this(seat, card, Declaration.NONE);
         }
     }
 }

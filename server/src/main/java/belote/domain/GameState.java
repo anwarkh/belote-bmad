@@ -27,7 +27,9 @@ import java.util.Set;
  * @param currentTrick       the trick being played, with 1 to 3 cards; empty between tricks (no card led yet)
  *                           and outside play
  * @param tricks             the complete tricks of the current deal, in order
- * @param recent             the last complete trick and the last accepted move, shown to every seat
+ * @param declarations       the belotes and rebelotes declared in the current deal, in order (FR-11)
+ * @param recent             the last complete trick, the last accepted move and the last declaration, shown to
+ *                           every seat
  * @param dealSeed           seed of the current deal (AD-12)
  * @param rngCounter         draws already made from {@code Rng.of(dealSeed, 0)}
  * @param score              cumulated game score
@@ -43,6 +45,7 @@ public record GameState(
         Optional<Contract> contract,
         Optional<Trick> currentTrick,
         List<Trick> tricks,
+        List<Recent.Declared> declarations,
         Recent recent,
         long dealSeed,
         long rngCounter,
@@ -52,6 +55,8 @@ public record GameState(
     public static final int TRICKS_PER_DEAL = 8;
     /** Points of the last trick, the dix de der (FR-12). */
     public static final int DIX_DE_DER = 10;
+    /** Points of a belote-rebelote, when both were declared (FR-11). */
+    public static final int BELOTE_POINTS = 20;
 
     public GameState {
         Objects.requireNonNull(phase, "phase");
@@ -68,6 +73,7 @@ public record GameState(
         Objects.requireNonNull(currentTrick, "currentTrick");
         Objects.requireNonNull(recent, "recent");
         tricks = List.copyOf(tricks);
+        declarations = List.copyOf(declarations);
         if (currentTrick.filter(trick -> trick.plays().isEmpty() || trick.isComplete()).isPresent()) {
             throw new IllegalArgumentException("the current trick holds 1 to 3 cards: " + currentTrick);
         }
@@ -110,6 +116,21 @@ public record GameState(
             points += DIX_DE_DER;
         }
         return points;
+    }
+
+    /**
+     * {@link #BELOTE_POINTS} when one seat of {@code team} declared both belote and rebelote in this deal, else 0
+     * (FR-11). Only one seat can hold the trump king and queen, so at most one team gets them. Whether a failed
+     * contract keeps them is entry 2.5's business (FR-15).
+     */
+    public int belotePoints(Team team) {
+        for (Seat seat : Seat.values()) {
+            if (seat.team() == team && declarations.contains(new Recent.Declared(seat, Declaration.BELOTE))
+                    && declarations.contains(new Recent.Declared(seat, Declaration.REBELOTE))) {
+                return BELOTE_POINTS;
+            }
+        }
+        return 0;
     }
 
     /** Cumulated points of each team. */

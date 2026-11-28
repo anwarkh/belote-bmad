@@ -209,12 +209,14 @@ class BiddingTest {
 
     /**
      * Every pass, double, redouble and bid a seat could send, on and off the ladder, capot included, and a card play
-     * of each of the 32 cards.
+     * of each of the 32 cards with each declaration.
      */
     static List<Action> candidates(Seat seat) {
         List<Action> actions = new ArrayList<>();
         for (Card card : Card.DECK) {
-            actions.add(new PlayCard(seat, card));
+            for (Declaration declaration : Declaration.values()) {
+                actions.add(new PlayCard(seat, card, declaration));
+            }
         }
         actions.add(new Pass(seat));
         actions.add(new Double(seat));
