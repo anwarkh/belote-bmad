@@ -1,5 +1,6 @@
 package belote.domain;
 
+import static belote.domain.GameStates.onlyToAct;
 import static belote.domain.GameStates.rngOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
@@ -47,9 +48,9 @@ class DealTest {
     void firstSpeakerIsTheSeatAfterTheDealer() {
         for (long seed = 0; seed < 20; seed++) {
             GameState state = Engine.newGame(seed);
-            assertThat(state.toAct()).isEqualTo(state.dealer().next());
+            assertThat(state.toAct()).containsExactly(state.dealer().next());
         }
-        assertThat(GameStates.bidding().dealer(Seat.N).build().toAct()).isEqualTo(Seat.W);
+        assertThat(GameStates.bidding().dealer(Seat.N).build().toAct()).containsExactly(Seat.W);
     }
 
     @Test
@@ -70,7 +71,7 @@ class DealTest {
         GameState state = Engine.newGame(42);
         List<GameEvent> events = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
-            Accepted accepted = (Accepted) Engine.decide(state, new Pass(state.toAct()), rngOf(state));
+            Accepted accepted = (Accepted) Engine.decide(state, new Pass(onlyToAct(state)), rngOf(state));
             events.addAll(accepted.events());
             if (i < 3) {
                 assertThat(accepted.state().dealSeed()).isEqualTo(state.dealSeed());
@@ -81,7 +82,7 @@ class DealTest {
         Seat newDealer = first.dealer().next();
 
         assertThat(state.dealer()).isEqualTo(newDealer);
-        assertThat(state.toAct()).isEqualTo(newDealer.next());
+        assertThat(state.toAct()).containsExactly(newDealer.next());
         assertThat(state.dealSeed()).isNotEqualTo(first.dealSeed());
         assertThat(state.hands()).isNotEqualTo(first.hands());
         assertThat(state.phase()).isEqualTo(Phase.BIDDING);
@@ -123,14 +124,14 @@ class DealTest {
     void rngFromAnotherSeedIsAProgrammingError() {
         GameState state = Engine.newGame(1);
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> Engine.decide(state, new Pass(state.toAct()), Rng.of(state.dealSeed() + 1, 0)));
+                .isThrownBy(() -> Engine.decide(state, new Pass(onlyToAct(state)), Rng.of(state.dealSeed() + 1, 0)));
     }
 
     @Test
     void rngAtAnotherCounterIsAProgrammingError() {
         GameState state = Engine.newGame(1);
         assertThatIllegalArgumentException()
-                .isThrownBy(() -> Engine.decide(state, new Pass(state.toAct()), Rng.of(state.dealSeed(), 0)));
+                .isThrownBy(() -> Engine.decide(state, new Pass(onlyToAct(state)), Rng.of(state.dealSeed(), 0)));
     }
 
     @Test
@@ -155,7 +156,7 @@ class DealTest {
 
     private static GameState passFourTimes(GameState state) {
         for (int i = 0; i < 4; i++) {
-            state = ((Accepted) Engine.decide(state, new Pass(state.toAct()), rngOf(state))).state();
+            state = ((Accepted) Engine.decide(state, new Pass(onlyToAct(state)), rngOf(state))).state();
         }
         return state;
     }

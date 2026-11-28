@@ -1,5 +1,6 @@
 package belote.domain;
 
+import static belote.domain.GameStates.onlyToAct;
 import static belote.domain.GameStates.rngOf;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,7 +20,7 @@ class ViewTest {
     @Test
     void viewHoldsOwnHandAndPublicState() {
         GameState state = Engine.newGame(42);
-        Seat speaker = state.toAct();
+        Seat speaker = onlyToAct(state);
         state = ((Accepted) Engine.decide(state, new PlaceBid(speaker, 100, Suit.HEARTS), rngOf(state))).state();
 
         PlayerView view = Engine.viewFor(state, Seat.S);
@@ -47,11 +48,11 @@ class ViewTest {
     @Test
     void viewCarriesTheContractOnceBiddingIsClosed() {
         GameState state = GameStates.bidding().bid(Seat.W, 130, Suit.CLUBS).passes(2).build();
-        assertThat(state.toAct()).isEqualTo(Seat.N);
+        assertThat(state.toAct()).containsExactly(Seat.N);
         state = ((Accepted) Engine.decide(state, new Pass(Seat.N), rngOf(state))).state();
 
         PlayerView view = Engine.viewFor(state, Seat.S);
-        assertThat(view.contract()).contains(new Contract(Seat.W, 130, Suit.CLUBS));
+        assertThat(view.contract()).contains(new Contract(Seat.W, 130, Suit.CLUBS, Contract.Level.SIMPLE));
         assertThat(view.phase()).isEqualTo(Phase.PLAYING);
         assertThat(view.legalActions()).isEmpty();
     }

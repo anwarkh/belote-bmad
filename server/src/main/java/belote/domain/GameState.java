@@ -2,10 +2,12 @@ package belote.domain;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The whole game, immutable. Hidden information (hands, deal seed, {@link Rng} counter) lives here and never in a
@@ -14,9 +16,13 @@ import java.util.Optional;
  * @param phase              phase of the current deal
  * @param dealer             dealer of the current deal
  * @param hands              each seat's cards
- * @param toAct              the seat whose turn it is: the next speaker while bidding, the leader once it closes
+ * @param toAct              the seats whose turn it is, never empty: the next speaker while bidding, or after a
+ *                           double the doubled-team seats that have not passed yet (in no fixed order); the leader
+ *                           once bidding closes
  * @param bids               bids of the current deal, oldest first
- * @param passesSinceLastBid passes in a row since the last bid, or since the deal started when there is none
+ * @param doubler            the seat that doubled the last bid, empty until a double (FR-5)
+ * @param passesSinceLastBid passes in a row since the last bid or double, or since the deal started when there is
+ *                           none
  * @param contract           the contract, once bidding has closed
  * @param dealSeed           seed of the current deal (AD-12)
  * @param rngCounter         draws already made from {@code Rng.of(dealSeed, 0)}
@@ -26,8 +32,9 @@ public record GameState(
         Phase phase,
         Seat dealer,
         Map<Seat, List<Card>> hands,
-        Seat toAct,
+        Set<Seat> toAct,
         List<Bid> bids,
+        Optional<Seat> doubler,
         int passesSinceLastBid,
         Optional<Contract> contract,
         long dealSeed,
@@ -38,6 +45,11 @@ public record GameState(
         Objects.requireNonNull(phase, "phase");
         Objects.requireNonNull(dealer, "dealer");
         Objects.requireNonNull(toAct, "toAct");
+        if (toAct.isEmpty()) {
+            throw new IllegalArgumentException("no seat to act");
+        }
+        toAct = Collections.unmodifiableSet(EnumSet.copyOf(toAct)); // EnumSet: seats always iterate N, E, S, W
+        Objects.requireNonNull(doubler, "doubler");
         Objects.requireNonNull(contract, "contract");
         Objects.requireNonNull(score, "score");
         EnumMap<Seat, List<Card>> copy = new EnumMap<>(Seat.class);

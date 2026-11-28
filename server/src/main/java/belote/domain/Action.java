@@ -10,7 +10,7 @@ public sealed interface Action {
 
     Seat seat();
 
-    /** Bid {@code value} with {@code trump} as trump (FR-3). */
+    /** Bid {@code value} with {@code trump} as trump (FR-3); {@link Bid#CAPOT} bids the capot (FR-4). */
     record PlaceBid(Seat seat, int value, Suit trump) implements Action {
         public PlaceBid {
             Objects.requireNonNull(seat, "seat");
@@ -20,6 +20,20 @@ public sealed interface Action {
 
     record Pass(Seat seat) implements Action {
         public Pass {
+            Objects.requireNonNull(seat, "seat");
+        }
+    }
+
+    /** Double the last bid (FR-5). */
+    record Double(Seat seat) implements Action {
+        public Double {
+            Objects.requireNonNull(seat, "seat");
+        }
+    }
+
+    /** Redouble a doubled bid, which closes bidding at once (FR-5, FR-6). */
+    record Redouble(Seat seat) implements Action {
+        public Redouble {
             Objects.requireNonNull(seat, "seat");
         }
     }

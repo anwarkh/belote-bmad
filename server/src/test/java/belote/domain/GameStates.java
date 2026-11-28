@@ -3,6 +3,7 @@ package belote.domain;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +13,7 @@ import java.util.Set;
 /**
  * Builds game states for tests, shared by the engine entries. Defaults: dealer N; the seats without a chosen hand
  * get the cards of {@link Card#DECK} no chosen hand holds, in order, 8 per seat starting after the dealer;
- * {@code toAct} the seat after the last speaker, deal seed 1,
+ * {@code toAct} the seat after the last speaker (after a double, both doubled-team seats), deal seed 1,
  * counter 0, score 0/0. Setting a contract moves the state to {@code PLAYING} with the leader to act.
  */
 final class GameStates {
@@ -21,9 +22,10 @@ final class GameStates {
 
     private Seat dealer = Seat.N;
     private final Map<Seat, List<Card>> hands = new EnumMap<>(Seat.class);
-    private Seat toAct;
+    private Set<Seat> toAct;
     private final List<Bid> bids = new ArrayList<>();
     private Integer passes;
+    private Seat doubler;
     private Contract contract;
     private long dealSeed = DEAL_SEED;
     private long rngCounter;
@@ -47,8 +49,8 @@ final class GameStates {
         return this;
     }
 
-    GameStates toAct(Seat seat) {
-        this.toAct = seat;
+    GameStates toAct(Seat... seats) {
+        this.toAct = EnumSet.copyOf(Arrays.asList(seats));
         return this;
     }
 
@@ -58,13 +60,26 @@ final class GameStates {
         return this;
     }
 
+    /**
+     * {@code seat} doubled the last bid; the passes then count those of the doubled team since the double. After one
+     * pass, say which seat is left with {@link #toAct}.
+     */
+    GameStates doubled(Seat seat) {
+        this.doubler = seat;
+        return this;
+    }
+
     GameStates passes(int passes) {
         this.passes = passes;
         return this;
     }
 
     GameStates contract(Seat taker, int value, Suit trump) {
-        this.contract = new Contract(taker, value, trump);
+        return contract(taker, value, trump, Contract.Level.SIMPLE);
+    }
+
+    GameStates contract(Seat taker, int value, Suit trump, Contract.Level level) {
+        this.contract = new Contract(taker, value, trump, level);
         return this;
     }
 
@@ -106,22 +121,40 @@ final class GameStates {
         }
         int passCount = passes != null ? passes : 0;
         Phase phase = contract != null ? Phase.PLAYING : Phase.BIDDING;
-        Seat acting = toAct != null ? toAct : defaultToAct(passCount);
-        return new GameState(phase, dealer, dealt, acting, bids, passCount, Optional.ofNullable(contract), dealSeed,
-                rngCounter, score);
+        Set<Seat> acting = toAct != null ? toAct : defaultToAct(passCount);
+        return new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
+                Optional.ofNullable(contract), dealSeed, rngCounter, score);
     }
 
-    /** The leader once a contract is set, else the seat after the last bidder (or dealer) and the passes since. */
-    private Seat defaultToAct(int passCount) {
+    /**
+     * The leader once a contract is set; after a double, the doubled-team seats that have not passed (both, as the
+     * builder cannot tell which one passed); else the seat after the last bidder (or dealer) and the passes since.
+     */
+    private Set<Seat> defaultToAct(int passCount) {
         if (contract != null) {
-            return dealer.next();
+            return Set.of(dealer.next());
+        }
+        if (doubler != null) {
+            if (passCount != 0) {
+                throw new IllegalStateException("after a double and a pass, set toAct to the seat left");
+            }
+            Seat bidder = bids.getLast().seat();
+            return EnumSet.of(bidder, bidder.partner());
         }
         Seat lastBidder = bids.isEmpty() ? dealer : bids.getLast().seat();
         Seat next = lastBidder.next();
         for (int i = 0; i < passCount; i++) {
             next = next.next();
         }
-        return next;
+        return Set.of(next);
+    }
+
+    /** The one seat to act; fails when {@code toAct} holds several (after a double). */
+    static Seat onlyToAct(GameState state) {
+        if (state.toAct().size() != 1) {
+            throw new IllegalStateException("several seats to act: " + state.toAct());
+        }
+        return state.toAct().iterator().next();
     }
 
     /** The Rng the caller builds from {@code state} (Design Notes). */

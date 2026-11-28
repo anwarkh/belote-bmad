@@ -13,6 +13,14 @@ public sealed interface GameEvent {
     record Passed(Seat seat) implements GameEvent {
     }
 
+    /** {@code seat} doubled the last bid (FR-5). */
+    record Doubled(Seat seat) implements GameEvent {
+    }
+
+    /** {@code seat} redoubled; bidding closes right after (FR-6). */
+    record Redoubled(Seat seat) implements GameEvent {
+    }
+
     record BiddingClosed(Contract contract) implements GameEvent {
     }
 
