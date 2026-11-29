@@ -3,7 +3,7 @@ title: "Passe forcée, dernier coup après redistribution et tests aux frontièr
 type: 'feature'
 ticket: '9'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '3865a2748dc699467888017f9fbd63185d8822b1'
 route: 'full'
 route_source: 'auto'
