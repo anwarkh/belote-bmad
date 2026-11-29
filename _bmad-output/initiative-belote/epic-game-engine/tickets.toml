@@ -78,12 +78,23 @@ hitl = false
 risk = "medium"
 
 [[entry]]
+id = 9
+type = "story"
+title = "Passe forcée, dernier coup après redistribution et tests aux frontières"
+description = "Applique deux précisions de règles du 2026-11-29 et ferme les trous de tests relevés par la rétrospective de l'epic. `forcedSeat` désigne aussi le siège qui parle pendant les enchères quand sa seule action légale est de passer (après un capot), et `AutoPlay(forced)` y passe tout de suite. Une redistribution après quatre passes commence la nouvelle donne sans dernier coup dans `recent`, comme `nextDeal`. Ajoute les tests aux frontières entre entrées : le score cumulé conservé par une redistribution en cours de partie, le joueur libre quand son partenaire est maître par une coupe (FR-8), et des donnes où belote, rebelote et `AutoPlay` se mêlent."
+verify = "Les tests JUnit montrent qu'après un capot chaque siège qui n'a que la passe est désigné par `forcedSeat` et passe par `AutoPlay(forced)`, qu'une redistribution en cours de partie garde le score et laisse `recent.lastMove` vide, que le joueur qui ne peut pas fournir peut jouer n'importe quelle carte quand son partenaire a coupé et est maître, qu'une rebelote déclarée après une première carte partie en `AutoPlay` ne rapporte rien, et qu'une belote déclarée suivie d'une seconde carte en `AutoPlay` perd les 20 points."
+covers = ["E8", "E7", "E2", "E3", "E4"]
+after = [7]
+hitl = false
+risk = "medium"
+
+[[entry]]
 id = 8
 type = "story"
 title = "Refactor sweep"
 description = "Nettoyage décidé à son démarrage, à partir des plans et des remarques de revue reportées pendant l'epic. Aucun périmètre nouveau."
 verify = "Tous les tests passent dans le build de l'image redéployée par `deploy.sh`, et le test de couches confirme que `belote.domain` ne dépend de rien."
 covers = []
-after = [1, 2, 3, 4, 5, 6, 7, "1.3"]
+after = [1, 2, 3, 4, 5, 6, 7, 9, "1.3"]
 hitl = false
 risk = "low"
