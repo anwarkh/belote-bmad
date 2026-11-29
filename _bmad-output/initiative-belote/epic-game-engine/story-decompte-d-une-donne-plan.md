@@ -3,7 +3,7 @@ title: "Décompte d'une donne"
 type: 'feature'
 ticket: '5'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '017057f29ec205f9dd40342a40c31505036a108a'
 route: 'full'
 route_source: 'auto'
