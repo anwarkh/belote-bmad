@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import belote.domain.Action.AutoPlay;
 import belote.domain.Action.PlayCard;
 import belote.domain.Decision.Accepted;
 import belote.domain.Decision.Rejected;
@@ -171,6 +172,82 @@ class BeloteTest {
 
         GameState rebelote = assertAccepted(next, play(Seat.S, "QH", REBELOTE)).state();
         assertThat(rebelote.recent().belote()).contains(new Recent.Declared(Seat.S, REBELOTE));
+    }
+
+    /**
+     * The mixed paths of precisions-regles (FR-11, FR-20): W the spades, S the trump king and queen with diamonds, E
+     * the clubs, N the other trumps with the diamond king and ace. W leads the 7S; S, unable to follow, must trump.
+     */
+    private static GameStates mixed() {
+        return playing().trick(Seat.W, "7S")
+                .hand(Seat.S, "KH", "QH", "7D", "8D", "9D", "TD", "JD", "QD")
+                .hand(Seat.E, "7C", "8C", "9C", "TC", "JC", "QC", "KC", "AC")
+                .hand(Seat.N, "7H", "8H", "9H", "TH", "JH", "AH", "KD", "AD");
+    }
+
+    @Test
+    void aRebeloteAfterAnAutoPlayedKingIsAcceptedAndEarnsNothing() {
+        // the first counter that draws the king (index 0 of the legal KH, QH)
+        long counter = 0;
+        while (Rng.of(GameStates.DEAL_SEED, counter).nextInt(2) != 0) {
+            counter++;
+        }
+        GameState state = mixed().rngCounter(counter).build();
+        Accepted auto = (Accepted) Engine.decide(state, new AutoPlay(Seat.S, AutoPlay.Reason.TIMEOUT), rngOf(state));
+        assertThat(auto.events()).containsExactly(new CardPlayed(Seat.S, Card.parse("KH")));
+        state = auto.state();
+        assertThat(state.declarations()).isEmpty();
+        state = assertAccepted(state, play(Seat.E, "7C")).state();
+        state = assertAccepted(state, play(Seat.N, "KD")).state(); // S won with the trump king, leads
+        assertThat(Engine.legalActions(state, Seat.S)).contains(play(Seat.S, "QH", REBELOTE));
+        Accepted rebelote = assertAccepted(state, play(Seat.S, "QH", REBELOTE));
+        assertThat(rebelote.events()).containsExactly(new Declared(Seat.S, REBELOTE),
+                new CardPlayed(Seat.S, Card.parse("QH")));
+        state = rebelote.state();
+        assertThat(state.declarations()).containsExactly(new Recent.Declared(Seat.S, REBELOTE));
+        assertThat(state.belotePoints(Team.NS)).isZero();
+        assertScoredWithoutBelote(playOut(state));
+    }
+
+    @Test
+    void aBeloteFollowedByAnAutoPlayedQueenEarnsNothing() {
+        GameState state = mixed().build();
+        state = assertAccepted(state, play(Seat.S, "KH", BELOTE)).state();
+        state = assertAccepted(state, play(Seat.E, "7C")).state();
+        state = assertAccepted(state, play(Seat.N, "KD")).state(); // S won with the trump king, leads
+        state = assertAccepted(state, play(Seat.S, "7D")).state();
+        state = assertAccepted(state, play(Seat.E, "8C")).state();
+        state = assertAccepted(state, play(Seat.N, "AD")).state();
+        state = assertAccepted(state, play(Seat.W, "8S")).state(); // N won with the diamond ace, leads
+        state = assertAccepted(state, play(Seat.N, "JH")).state();
+        state = assertAccepted(state, play(Seat.W, "9S")).state();
+        // S must follow trump and cannot climb the jack: the queen alone, with rebelote offered, so not forced
+        assertLegal(state, Seat.S, plain(Seat.S, "QH"), play(Seat.S, "QH", REBELOTE));
+        assertThat(Engine.forcedSeat(state)).isEmpty();
+        Accepted auto = (Accepted) Engine.decide(state, new AutoPlay(Seat.S, AutoPlay.Reason.TIMEOUT), rngOf(state));
+        assertThat(auto.events()).containsExactly(new CardPlayed(Seat.S, Card.parse("QH")));
+        state = auto.state();
+        assertThat(state.declarations()).containsExactly(new Recent.Declared(Seat.S, BELOTE));
+        assertThat(state.belotePoints(Team.NS)).isZero();
+        assertScoredWithoutBelote(playOut(state));
+    }
+
+    /** Plays the deal out from {@code state}, each seat its first legal plain card. */
+    private static GameState playOut(GameState state) {
+        while (state.phase() == Phase.PLAYING) {
+            Seat seat = GameStates.onlyToAct(state);
+            state = assertAccepted(state, Engine.legalActions(state, seat).getFirst()).state();
+        }
+        return state;
+    }
+
+    private static void assertScoredWithoutBelote(GameState state) {
+        assertThat(state.phase()).isEqualTo(Phase.DEAL_OVER);
+        DealResult result = state.recent().dealResult().orElseThrow();
+        assertThat(result.ns().belote()).isZero();
+        assertThat(result.ew().belote()).isZero();
+        assertThat(state.belotePoints(Team.NS) + state.belotePoints(Team.EW)).isZero();
+        assertThat(result).isEqualTo(Scoring.score(state));
     }
 
     @Test

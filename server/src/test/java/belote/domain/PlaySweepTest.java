@@ -30,15 +30,17 @@ import belote.domain.GameEvent.Redealt;
  * points over 8 tricks, 0 or 20 belote points, and is scored once by its barème line (FR-7 to FR-15). Whole games
  * are then played to {@code GAME_OVER}, the table's {@link Engine#nextDeal} between deals (FR-2, FR-16, FR-17), with
  * players choosing every action, then with random legal bids and every card auto-played, {@code FORCED} when
- * {@link Engine#forcedSeat} says so and {@code TIMEOUT} otherwise; and long runs of all-auto deals redeal, the dealer
- * turning each time (FR-6, FR-19, FR-20). At every state of the auto sweeps, an {@link AutoPlay} is accepted iff its
- * seat is to act, and {@code FORCED} iff {@code forcedSeat} names it.
+ * {@link Engine#forcedSeat} says so and {@code TIMEOUT} otherwise, then with each card from a player or auto-played
+ * at random, through both mixed belote paths; and long runs of all-auto deals redeal, the dealer turning each time
+ * (FR-6, FR-19, FR-20). At every state of the auto sweeps, an {@link AutoPlay} is accepted iff its seat is to act,
+ * and {@code FORCED} iff {@code forcedSeat} names it. A redeal leaves the new deal without a last move.
  */
 class PlaySweepTest {
 
     private static final int SEEDS = 40;
     private static final int GAME_SEEDS = 30;
     private static final int AUTO_GAME_SEEDS = 12;
+    private static final int MIXED_GAME_SEEDS = 30;
     private static final int REDEAL_SEEDS = 4;
     private static final int REDEALS = 40;
 
@@ -95,12 +97,18 @@ class PlaySweepTest {
             Game game = playGame(seed);
             deals += assertGame(seed, game);
             assertThat(playGame(seed)).as("replay of seed %d", seed).isEqualTo(game);
-            // players chose every action: each one is the last move it left, never auto
+            // players chose every action: each one is the last move it left, never auto, but for the fourth pass
+            // that redeals: the new deal starts without a last move (FR-6, FR-17)
             for (int i = 0; i < game.actions().size(); i++) {
                 Action action = game.actions().get(i);
                 if (action != null) {
-                    assertThat(game.states().get(i + 1).recent().lastMove())
-                            .contains(new Recent.Move(action.seat(), action, false));
+                    Optional<Recent.Move> move = game.states().get(i + 1).recent().lastMove();
+                    if (redealt(game, i)) {
+                        assertThat(action).isInstanceOf(Pass.class);
+                        assertThat(move).isEmpty();
+                    } else {
+                        assertThat(move).contains(new Recent.Move(action.seat(), action, false));
+                    }
                 }
             }
         }
@@ -142,6 +150,53 @@ class PlaySweepTest {
         assertThat(autoCards).isGreaterThan(forced);
     }
 
+    /**
+     * Whole games where each card comes from a player or from {@link AutoPlay}, at random, and every forced action,
+     * the pass after a capot included, is auto-played at once as the table does (FR-19, FR-20). Both mixed belote
+     * paths of precisions-regles occur by construction: the first card of the pair auto-played then the rebelote
+     * declared (a), and the belote declared then the second card auto-played (b); neither earns the 20 points.
+     */
+    @Test
+    void mixedPlayerAndAutoPlayedGamesEndWithAWinnerAndReplay() {
+        int deals = 0;
+        int autoActions = 0;
+        int playerCards = 0;
+        int forcedPasses = 0;
+        int[] paths = new int[2];
+        for (long seed = 0; seed < MIXED_GAME_SEEDS; seed++) {
+            Game game = playMixedGame(seed);
+            for (GameState state : game.states()) {
+                assertCandidates(state);
+                assertViews(state);
+                assertAutoPlay(state);
+                if (state.phase() == Phase.DEAL_OVER || state.phase() == Phase.GAME_OVER) {
+                    assertDealOver(state); // 20 belote points iff the same seat declared both
+                }
+            }
+            for (int i = 0; i < game.actions().size(); i++) {
+                Action action = game.actions().get(i);
+                GameState before = game.states().get(i);
+                if (action instanceof AutoPlay auto) {
+                    autoActions++;
+                    forcedPasses += auto.reason() == Reason.FORCED && before.phase() == Phase.BIDDING ? 1 : 0;
+                } else if (action instanceof PlayCard) {
+                    playerCards++;
+                }
+            }
+            int[] found = mixedBelotePaths(game);
+            paths[0] += found[0];
+            paths[1] += found[1];
+            deals += assertGame(seed, game);
+            assertThat(playMixedGame(seed)).as("replay of seed %d", seed).isEqualTo(game);
+        }
+        assertThat(deals).as("deals scored").isGreaterThan(MIXED_GAME_SEEDS);
+        assertThat(autoActions).as("auto-played actions").isPositive();
+        assertThat(playerCards).as("cards played by players").isPositive();
+        assertThat(forcedPasses).as("forced passes after a capot").isPositive();
+        assertThat(paths[0]).as("auto first card, then rebelote").isPositive();
+        assertThat(paths[1]).as("belote, then auto second card").isPositive();
+    }
+
     @Test
     void allAutoDealsRedealWithTheDealerTurningEachTime() {
         for (long seed = 0; seed < REDEAL_SEEDS; seed++) {
@@ -163,6 +218,7 @@ class PlaySweepTest {
                     assertThat(accepted.state().toAct()).containsExactly(dealer.next());
                     assertThat(accepted.state().dealSeed()).isNotEqualTo(state.dealSeed());
                     assertThat(accepted.state().score()).isEqualTo(GameState.Score.ZERO);
+                    assertThat(accepted.state().recent().lastMove()).isEmpty();
                     redeals++;
                 } else {
                     assertThat(accepted.events()).containsExactly(new Passed(seat));
@@ -207,19 +263,132 @@ class PlaySweepTest {
     }
 
     /**
+     * Like {@link #playGame}, but a forced action is auto-played ({@code FORCED}) and each card is, at random, chosen
+     * by the player ({@link #choose}) or auto-played ({@code TIMEOUT}). With a declaration offered, the choice leans
+     * to the mixed belote paths: the auto play is taken 3 times in 4 when it would play a card of the trump pair with
+     * belote offered on it or after the seat's belote; otherwise {@link #choose} picks, declarations favoured.
+     */
+    private static Game playMixedGame(long seed) {
+        GameState state = Engine.newGame(seed);
+        Rng chooser = Rng.of(seed ^ 0xC2B2AE3D27D4EB4FL, 0);
+        List<GameState> states = new ArrayList<>(List.of(state));
+        List<Action> actions = new ArrayList<>();
+        for (int step = 0; step < 50_000 && state.phase() != Phase.GAME_OVER; step++) {
+            Action action = null;
+            if (state.phase() == Phase.DEAL_OVER) {
+                state = Engine.nextDeal(state, rngOf(state)).state();
+            } else {
+                List<Seat> toAct = List.copyOf(state.toAct());
+                Seat seat = toAct.get(chooser.nextInt(toAct.size()));
+                List<Action> legal = Engine.legalActions(state, seat);
+                if (Engine.forcedSeat(state).equals(Optional.of(seat))) {
+                    action = new AutoPlay(seat, Reason.FORCED);
+                } else if (state.phase() == Phase.BIDDING) {
+                    action = choose(legal, chooser);
+                } else {
+                    action = chooseCard(state, seat, legal, chooser);
+                }
+                state = ((Accepted) Engine.decide(state, action, rngOf(state))).state();
+            }
+            actions.add(action);
+            states.add(state);
+        }
+        return new Game(states, actions);
+    }
+
+    /** A card for {@code seat}, as {@link #playMixedGame} says: from the player or auto-played. */
+    private static Action chooseCard(GameState state, Seat seat, List<Action> legal, Rng chooser) {
+        AutoPlay auto = new AutoPlay(seat, Reason.TIMEOUT);
+        boolean offered = legal.stream().anyMatch(a -> ((PlayCard) a).declaration() != Declaration.NONE);
+        if (!offered) {
+            return chooser.nextInt(2) == 0 ? auto : choose(legal, chooser);
+        }
+        Card card = autoCard(state, auto);
+        boolean belote = state.declarations().contains(new Recent.Declared(seat, Declaration.BELOTE));
+        boolean leans = isPairCard(state, card)
+                && (belote || legal.contains(new PlayCard(seat, card, Declaration.BELOTE)));
+        return leans && chooser.nextInt(4) != 0 ? auto : choose(legal, chooser);
+    }
+
+    /** The card an {@link AutoPlay} would play on {@code state}. */
+    private static Card autoCard(GameState state, AutoPlay auto) {
+        Accepted accepted = (Accepted) Engine.decide(state, auto, rngOf(state));
+        return ((PlayCard) accepted.state().recent().lastMove().orElseThrow().action()).card();
+    }
+
+    private static boolean isPairCard(GameState state, Card card) {
+        Suit trump = state.contract().orElseThrow().trump();
+        return card.suit() == trump && (card.rank() == Rank.KING || card.rank() == Rank.QUEEN);
+    }
+
+    /**
+     * Counts, in {@code game}, the two mixed belote paths: (a) a seat's first card of the trump pair auto-played
+     * while belote was offered on it, then the second played by the player with rebelote; (b) belote declared by the
+     * player, then the second card auto-played. Checks that the auto play declared nothing, and that the seat's team
+     * then has no belote points.
+     */
+    private static int[] mixedBelotePaths(Game game) {
+        int[] paths = new int[2];
+        List<Seat> autoFirst = new ArrayList<>();
+        for (int i = 0; i < game.actions().size(); i++) {
+            Action action = game.actions().get(i);
+            GameState before = game.states().get(i);
+            GameState after = game.states().get(i + 1);
+            if (action == null) {
+                autoFirst.clear();
+                continue;
+            }
+            if (before.phase() != Phase.PLAYING) {
+                continue;
+            }
+            Seat seat = action.seat();
+            PlayCard played = (PlayCard) after.recent().lastMove().orElseThrow().action();
+            if (!isPairCard(before, played.card())) {
+                continue;
+            }
+            List<Action> legal = Engine.legalActions(before, seat);
+            boolean belote = before.declarations().contains(new Recent.Declared(seat, Declaration.BELOTE));
+            if (action instanceof AutoPlay) {
+                assertThat(played.declaration()).isEqualTo(Declaration.NONE);
+                if (legal.contains(new PlayCard(seat, played.card(), Declaration.BELOTE))) {
+                    autoFirst.add(seat);
+                } else if (belote && legal.contains(new PlayCard(seat, played.card(), Declaration.REBELOTE))) {
+                    paths[1]++;
+                    assertThat(after.declarations()).containsExactly(new Recent.Declared(seat, Declaration.BELOTE));
+                    assertThat(after.belotePoints(seat.team())).isZero();
+                }
+            } else if (played.declaration() == Declaration.REBELOTE && autoFirst.contains(seat)) {
+                paths[0]++;
+                assertThat(after.declarations()).containsExactly(new Recent.Declared(seat, Declaration.REBELOTE));
+                assertThat(after.belotePoints(seat.team())).isZero();
+            }
+        }
+        return paths;
+    }
+
+    /**
      * Every {@link AutoPlay} on {@code state}, for every seat and reason, is accepted iff the seat is to act and,
      * for {@code FORCED}, {@link Engine#forcedSeat} names it; it then plays a legal plain action of that seat, marked
-     * auto. {@code forcedSeat} names a seat iff it is in play with a single legal action. No view holds the seed or the
+     * auto, or redeals with no last move. {@code forcedSeat} names a seat iff it is to act, bidding or in play, with a
+     * single legal action: a plain card, or the pass left after a capot (FR-20, FR-19). No view holds the seed or the
      * counter.
      */
     private static void assertAutoPlay(GameState state) {
         Optional<Seat> forced = Engine.forcedSeat(state);
         if (forced.isPresent()) {
-            assertThat(state.phase()).isEqualTo(Phase.PLAYING);
-            assertThat(Engine.legalActions(state, forced.get())).hasSize(1)
-                    .allMatch(action -> ((PlayCard) action).declaration() == Declaration.NONE);
-        } else if (state.phase() == Phase.PLAYING) {
-            assertThat(Engine.legalActions(state, GameStates.onlyToAct(state))).hasSizeGreaterThan(1);
+            assertThat(state.phase()).isIn(Phase.BIDDING, Phase.PLAYING);
+            List<Action> only = Engine.legalActions(state, forced.get());
+            assertThat(only).hasSize(1);
+            if (state.phase() == Phase.BIDDING) {
+                assertThat(only).containsExactly(new Pass(forced.get()));
+                assertThat(state.lastBid().orElseThrow().isCapot()).isTrue();
+            } else {
+                assertThat(((PlayCard) only.getFirst()).declaration()).isEqualTo(Declaration.NONE);
+            }
+        } else if (state.phase() == Phase.BIDDING || state.phase() == Phase.PLAYING) {
+            for (Seat seat : state.toAct()) {
+                assertThat(Engine.legalActions(state, seat)).hasSizeGreaterThan(1);
+            }
         }
         for (Seat seat : Seat.values()) {
             List<Action> legal = Engine.legalActions(state, seat);
@@ -228,7 +397,13 @@ class PlaySweepTest {
                 boolean expected = state.toAct().contains(seat)
                         && (reason != Reason.FORCED || forced.equals(Optional.of(seat)));
                 assertThat(decision instanceof Accepted).as("%s %s on %s", seat, reason, state).isEqualTo(expected);
-                if (decision instanceof Accepted accepted) {
+                if (decision instanceof Accepted accepted
+                        && accepted.events().stream().anyMatch(DealStarted.class::isInstance)) {
+                    // the fourth pass redealt: the new deal starts without a last move
+                    assertThat(legal).contains(new Pass(seat));
+                    assertThat(accepted.events()).startsWith(new Passed(seat));
+                    assertThat(accepted.state().recent().lastMove()).isEmpty();
+                } else if (decision instanceof Accepted accepted) {
                     Recent.Move move = accepted.state().recent().lastMove().orElseThrow();
                     assertThat(move.auto()).isTrue();
                     assertThat(move.seat()).isEqualTo(seat);
@@ -304,8 +479,13 @@ class PlaySweepTest {
             } else {
                 Accepted accepted = (Accepted) Engine.decide(before, action, rngOf(before));
                 assertThat(accepted.state()).as("seed %d, %s", seed, action).isEqualTo(after);
-                assertThat(after.recent().lastMove().orElseThrow().seat()).isEqualTo(action.seat());
                 events = accepted.events();
+                if (events.stream().anyMatch(DealStarted.class::isInstance)) {
+                    assertThat(events).startsWith(new Passed(action.seat()));
+                    assertThat(after.recent().lastMove()).isEmpty();
+                } else {
+                    assertThat(after.recent().lastMove().orElseThrow().seat()).isEqualTo(action.seat());
+                }
             }
             for (GameEvent event : events) {
                 switch (event) {
@@ -350,6 +530,11 @@ class PlaySweepTest {
             assertThat(Engine.viewFor(last, seat).score()).isEqualTo(last.score());
         }
         return scored;
+    }
+
+    /** Whether {@code game}'s action {@code i} started a new deal: the fourth pass of a deal, which redeals. */
+    private static boolean redealt(Game game, int i) {
+        return game.states().get(i + 1).dealer() != game.states().get(i).dealer();
     }
 
     /** A declared play, picked at random among the declared ones, 3 times in 4 when one is legal; else any action. */

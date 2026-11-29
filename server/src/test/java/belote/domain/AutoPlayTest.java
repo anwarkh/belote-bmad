@@ -65,10 +65,10 @@ class AutoPlayTest {
             assertThat(auto.phase()).isEqualTo(Phase.BIDDING);
             assertThat(auto.dealer()).isEqualTo(newDealer);
             assertThat(auto.dealSeed()).isNotEqualTo(start.dealSeed());
-            // the very deal four passes give, the last pass marked auto
-            Seat last = start.dealer();
-            assertThat(auto).isEqualTo(markedAuto(passed, 0));
-            assertThat(auto.recent().lastMove()).contains(new Recent.Move(last, new Pass(last), true));
+            // the very deal four passes give, which starts without a last move, as after nextDeal
+            assertThat(auto).isEqualTo(passed);
+            assertThat(auto.recent().lastMove()).isEmpty();
+            assertThat(auto.recent()).isEqualTo(Recent.NONE);
         }
     }
 
@@ -191,18 +191,45 @@ class AutoPlayTest {
         assertThat(auto.state().declarations()).isEmpty();
     }
 
+    /** After a capot the pass is the only legal action: it is forced, at once, without the chrono (FR-20, FR-19). */
     @Test
-    void severalLegalCardsOrBiddingAreNotForced() {
+    void thePassLeftAfterACapotIsForced() {
+        GameStates capot = GameStates.bidding().bid(Seat.W, Bid.CAPOT, Suit.SPADES);
+        GameState first = capot.build(); // S speaks right after the capot
+        assertThat(first.toAct()).containsExactly(Seat.S);
+        assertThat(Engine.legalActions(first, Seat.S)).containsExactly(new Pass(Seat.S));
+        assertThat(Engine.forcedSeat(first)).contains(Seat.S);
+
+        GameState state = capot.passes(2).rngCounter(3).build(); // N speaks last
+        assertThat(state.toAct()).containsExactly(Seat.N);
+        assertThat(Engine.forcedSeat(state)).contains(Seat.N);
+        Accepted auto = (Accepted) Engine.decide(state, new AutoPlay(Seat.N, Reason.FORCED), rngOf(state));
+        Accepted pass = (Accepted) Engine.decide(state, new Pass(Seat.N), rngOf(state));
+        assertThat(auto.events()).isEqualTo(pass.events());
+        assertThat(auto.state()).isEqualTo(markedAuto(pass.state(), 0));
+        assertThat(auto.state().recent().lastMove()).contains(new Recent.Move(Seat.N, new Pass(Seat.N), true));
+        assertThat(auto.state().phase()).isEqualTo(Phase.PLAYING);
+    }
+
+    @Test
+    void severalLegalCardsOrBiddingChoicesAreNotForced() {
         GameState several = threeLegalCards().build();
+        GameState opening = GameStates.bidding().build();
         GameState bidding = GameStates.bidding().bid(Seat.W, 180, Suit.SPADES).passes(2).build();
-        GameState capot = GameStates.bidding().bid(Seat.W, Bid.CAPOT, Suit.SPADES).build();
+        GameState doubled = GameStates.bidding().bid(Seat.N, 100, Suit.HEARTS).doubled(Seat.E).build();
+        GameState oneDoubledLeft = GameStates.bidding().bid(Seat.N, 100, Suit.HEARTS).doubled(Seat.E).passes(1)
+                .toAct(Seat.S).build();
         GameState dealOver = GameStates.playedOut().contract(Seat.S, 100, Suit.HEARTS).build();
-        for (GameState state : List.of(several, bidding, capot, dealOver)) {
+        for (GameState state : List.of(several, opening, bidding, doubled, oneDoubledLeft, dealOver)) {
             assertThat(Engine.forcedSeat(state)).as("%s", state).isEmpty();
         }
-        // after a capot only the pass is left, yet bidding is never forced
-        assertThat(Engine.legalActions(capot, Seat.S)).containsExactly(new Pass(Seat.S));
-        for (GameState state : List.of(several, bidding, capot)) {
+        // after a double each doubled seat may pass or redouble
+        for (Seat seat : List.of(Seat.N, Seat.S)) {
+            assertThat(Engine.legalActions(doubled, seat)).containsExactly(new Pass(seat), new Action.Redouble(seat));
+            assertThat(Engine.decide(doubled, new AutoPlay(seat, Reason.FORCED), rngOf(doubled)))
+                    .isEqualTo(new Rejected(RejectCode.NOT_FORCED));
+        }
+        for (GameState state : List.of(several, opening, bidding, oneDoubledLeft)) {
             Seat seat = GameStates.onlyToAct(state);
             assertThat(Engine.decide(state, new AutoPlay(seat, Reason.FORCED), rngOf(state)))
                     .isEqualTo(new Rejected(RejectCode.NOT_FORCED));

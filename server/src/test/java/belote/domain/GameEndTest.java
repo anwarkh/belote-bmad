@@ -220,6 +220,11 @@ class GameEndTest {
         assertThat(state.phase()).isEqualTo(Phase.BIDDING);
         assertThat(state.dealer()).isEqualTo(over.dealer().next().next());
         assertThat(state.recent().dealResult()).contains(last);
+        // a redeal in the middle of a game keeps the cumulated score and starts without a last move (FR-6, FR-17)
+        assertThat(over.score()).isEqualTo(score(400, 260));
+        assertThat(state.score()).isEqualTo(score(400, 260));
+        assertThat(state.recent().lastMove()).isEmpty();
+        assertThat(state.recent()).isEqualTo(Recent.NONE.withDealResult(last));
     }
 
     @Test

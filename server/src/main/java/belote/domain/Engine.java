@@ -99,7 +99,8 @@ public final class Engine {
      * seat. While bidding it is exactly {@link Pass}, redeal after four passes included (FR-6). While playing it is a
      * {@link PlayCard} without declaration, the card drawn by {@code rng.nextInt(n)} among the seat's {@code n} legal
      * cards in hand order (AD-12), so the accepted state's counter includes that draw. The events are those of the
-     * chosen action, and {@code recent.lastMove} is that action, marked {@code auto}.
+     * chosen action, and {@code recent.lastMove} is that action, marked {@code auto}, unless it redealt (see
+     * {@link #apply}).
      */
     private static Decision autoPlay(GameState state, AutoPlay auto, Rng rng) {
         Seat seat = auto.seat();
@@ -125,7 +126,11 @@ public final class Engine {
         return apply(state, chosen, rng, true);
     }
 
-    /** Applies the legal player action {@code action} and records it as the last move, bids included. */
+    /**
+     * Applies the legal player action {@code action} and records it as the last move, bids included, except when it
+     * started a new deal: the fourth pass that redeals leaves the new deal without a last move, as {@link #nextDeal}
+     * does (FR-6, FR-17, precisions-regles); its {@link Passed} and {@link Redealt} events still show it.
+     */
     private static Accepted apply(GameState state, Action action, Rng rng, boolean auto) {
         Accepted accepted = switch (action) {
             case PlaceBid bid -> placeBid(state, bid, rng);
@@ -135,19 +140,24 @@ public final class Engine {
             case PlayCard play -> playCard(state, play, rng);
             case AutoPlay a -> throw new IllegalStateException("AutoPlay goes through autoPlay: " + a);
         };
+        if (accepted.events().stream().anyMatch(DealStarted.class::isInstance)) {
+            return accepted;
+        }
         Recent.Move move = new Recent.Move(action.seat(), action, auto);
         return new Accepted(withRecent(accepted.state(), accepted.state().recent().withLastMove(move)),
                 accepted.events());
     }
 
     /**
-     * The seat the table must auto-play at once with {@code AutoPlay(FORCED)} (FR-20): present iff the phase is
-     * {@code PLAYING} and the seat to play has exactly one legal action, that is one legal card and no declaration
-     * offered with it. So a lone legal trump king or queen with belote or rebelote offered is not forced: the player
-     * plays it, with the normal chrono, and chooses whether to declare (FR-11, precisions-regles).
+     * The seat the table must auto-play at once with {@code AutoPlay(FORCED)} (FR-20, FR-19): present iff the phase is
+     * {@code BIDDING} or {@code PLAYING} and a seat to act has exactly one legal action. While playing, that is one
+     * legal card and no declaration offered with it: a lone legal trump king or queen with belote or rebelote offered
+     * is not forced, the player plays it with the normal chrono and chooses whether to declare (FR-11). While bidding,
+     * that is only ever the pass left after a capot (precisions-regles); after a double each doubled seat may pass or
+     * redouble, so neither is forced.
      */
     public static Optional<Seat> forcedSeat(GameState state) {
-        if (state.phase() != Phase.PLAYING) {
+        if (state.phase() != Phase.BIDDING && state.phase() != Phase.PLAYING) {
             return Optional.empty();
         }
         return state.toAct().stream().filter(seat -> legalActions(state, seat).size() == 1).findFirst();

@@ -62,6 +62,21 @@ class CardPlayTest {
         assertAccepted(state, play(Seat.E, "7D"));
     }
 
+    /**
+     * The partner is master because it trumped: a seat with no card of the led suit may still play any card, and
+     * need not overtrump its partner though it holds a higher trump (FR-8).
+     */
+    @Test
+    void aSeatThatCannotFollowMayPlayAnyCardWhenItsPartnerIsMasterByATrump() {
+        GameState state = playing().trick(Seat.W, "7S", "9H", "AS")
+                .hand(Seat.N, "JH", "7H", "7D", "8D", "9D", "7C", "8C", "9C").build();
+        assertThat(state.toAct()).containsExactly(Seat.N);
+        assertThat(state.currentTrick().orElseThrow().winner(Suit.HEARTS)).isEqualTo(Seat.S); // N's partner
+        assertLegalCards(state, Seat.N, "JH", "7H", "7D", "8D", "9D", "7C", "8C", "9C");
+        assertAccepted(state, play(Seat.N, "7H")); // under its partner's trump
+        assertAccepted(state, play(Seat.N, "7D")); // no trump at all
+    }
+
     @Test
     void aSeatThatCannotFollowMustTrumpWhenAnOpponentIsMaster() {
         GameState state = playing().trick(Seat.W, "7S", "AS")

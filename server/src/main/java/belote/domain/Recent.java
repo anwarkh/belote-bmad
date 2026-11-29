@@ -9,7 +9,8 @@ import java.util.Optional;
  *
  * @param lastTrick  the last complete trick of the current deal, empty before the first one is complete
  * @param lastMove   the last accepted player action, bids and auto-played ones included, empty at the start of a
- *                   game and of each deal dealt by {@link Engine#nextDeal}
+ *                   game and of every new deal, whether dealt by {@link Engine#nextDeal} or by a redeal after four
+ *                   passes (FR-6, FR-17)
  * @param belote     the last belote or rebelote declared in the current deal, empty before the first one
  * @param dealResult the result of the last scored deal (FR-12 to FR-15, FR-17): set by the eighth trick, kept
  *                   across the next deal (redeals included) until the following one is scored; empty until the
