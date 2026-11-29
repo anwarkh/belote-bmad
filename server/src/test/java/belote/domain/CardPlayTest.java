@@ -189,7 +189,9 @@ class CardPlayTest {
         assertThat(last.events()).endsWith(new TrickWon(state.tricks().getLast()), new DealPlayed(),
                 new DealScored(Scoring.score(state)));
 
+        // from 0/0, no deal reaches the target: the game goes on and waits for the next deal
         assertThat(state.phase()).isEqualTo(Phase.DEAL_OVER);
+        assertThat(state.score()).isEqualTo(GameState.Score.ZERO.plus(Scoring.score(state)));
         assertThat(state.toAct()).isEmpty();
         assertThat(state.currentTrick()).isEmpty();
         assertThat(state.tricks()).hasSize(8);

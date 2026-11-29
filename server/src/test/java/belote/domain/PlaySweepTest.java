@@ -13,16 +13,20 @@ import belote.domain.Action.PlayCard;
 import belote.domain.DealResult.Line;
 import belote.domain.Decision.Accepted;
 import belote.domain.GameEvent.DealScored;
+import belote.domain.GameEvent.DealStarted;
+import belote.domain.GameEvent.GameOver;
 
 /**
  * Whole deals played from many seeds by random choice among {@code legalActions}, bidding included, declarations
  * favoured when offered. At every state, every candidate (a card play of each of the 32 cards with each declaration
  * and every bidding action, for every seat) is accepted iff it is legal; every deal played out totals 162 card
- * points over 8 tricks, 0 or 20 belote points, and is scored once by its barème line (FR-7 to FR-15).
+ * points over 8 tricks, 0 or 20 belote points, and is scored once by its barème line (FR-7 to FR-15). Whole games
+ * are then played to {@code GAME_OVER}, the table's {@link Engine#nextDeal} between deals (FR-2, FR-16, FR-17).
  */
 class PlaySweepTest {
 
     private static final int SEEDS = 40;
+    private static final int GAME_SEEDS = 30;
 
     @Test
     void decideAcceptsExactlyTheLegalActionsThroughWholeDeals() {
@@ -51,6 +55,8 @@ class PlaySweepTest {
             assertCandidates(state);
             assertDealOver(state);
             assertThat(scored).as("seed %d", seed).containsExactly(new DealScored(state.recent().dealResult().get()));
+            // from 0/0 no deal reaches the target: the first deal waits for the next one, its points added
+            assertThat(state.score()).isEqualTo(GameState.Score.ZERO.plus(state.recent().dealResult().get()));
             dealsOver++;
             if (state.belotePoints(Team.NS) + state.belotePoints(Team.EW) == GameState.BELOTE_POINTS) {
                 beloteDeals++;
@@ -59,6 +65,109 @@ class PlaySweepTest {
         assertThat(dealsOver).isEqualTo(SEEDS);
         assertThat(beloteDeals).as("deals with a belote-rebelote").isPositive();
         assertThat(playStates).isGreaterThanOrEqualTo(SEEDS * 32);
+    }
+
+    @Test
+    void wholeGamesEndWithAWinnerAndReplayFromTheirSeed() {
+        int deals = 0;
+        for (long seed = 0; seed < GAME_SEEDS; seed++) {
+            List<GameState> states = playGame(seed);
+            deals += assertGame(seed, states);
+            assertThat(playGame(seed)).as("replay of seed %d", seed).isEqualTo(states);
+        }
+        assertThat(deals).as("deals scored").isGreaterThan(GAME_SEEDS);
+    }
+
+    /**
+     * Every state of the game of {@code seed}, from {@code newGame} to {@code GAME_OVER}: random legal actions, and
+     * {@code nextDeal} at each {@code DEAL_OVER}. The chooser is seeded from {@code seed}, so a game replays.
+     */
+    private static List<GameState> playGame(long seed) {
+        GameState state = Engine.newGame(seed);
+        Rng chooser = Rng.of(seed ^ 0x5DEECE66DL, 0);
+        List<GameState> states = new ArrayList<>(List.of(state));
+        for (int step = 0; step < 50_000 && state.phase() != Phase.GAME_OVER; step++) {
+            if (state.phase() == Phase.DEAL_OVER) {
+                state = Engine.nextDeal(state, rngOf(state)).state();
+            } else {
+                List<Seat> toAct = List.copyOf(state.toAct());
+                Seat seat = toAct.get(chooser.nextInt(toAct.size()));
+                state = ((Accepted) Engine.decide(state, choose(Engine.legalActions(state, seat), chooser),
+                        rngOf(state))).state();
+            }
+            states.add(state);
+        }
+        return states;
+    }
+
+    /**
+     * Replays {@code states} through the engine, checking each transition: every deal is scored once and added once,
+     * a deal over either waits ({@code DEAL_OVER}) or ends the game, the dealer turns at every deal and redeal, and
+     * the game ends with a winner at or past the target and strictly ahead. Returns the number of deals scored.
+     */
+    private static int assertGame(long seed, List<GameState> states) {
+        GameState.Score expected = GameState.Score.ZERO;
+        int scored = 0;
+        int gameOvers = 0;
+        for (int i = 1; i < states.size(); i++) {
+            GameState before = states.get(i - 1);
+            GameState after = states.get(i);
+            List<GameEvent> events;
+            if (before.phase() == Phase.DEAL_OVER) {
+                Accepted next = Engine.nextDeal(before, rngOf(before));
+                assertThat(next.state()).isEqualTo(after);
+                events = next.events();
+                assertThat(after.recent().dealResult()).isEqualTo(before.recent().dealResult());
+            } else {
+                Seat seat = after.recent().lastMove().orElseThrow().seat();
+                Action action = after.recent().lastMove().orElseThrow().action();
+                Accepted accepted = (Accepted) Engine.decide(before, action, rngOf(before));
+                assertThat(accepted.state()).as("seed %d, seat %s", seed, seat).isEqualTo(after);
+                events = accepted.events();
+            }
+            for (GameEvent event : events) {
+                switch (event) {
+                    case DealScored dealScored -> {
+                        scored++;
+                        expected = expected.plus(dealScored.result());
+                        assertThat(after.recent().dealResult()).contains(dealScored.result());
+                    }
+                    case DealStarted started -> {
+                        assertThat(started.dealer()).isEqualTo(before.dealer().next());
+                        assertThat(after.dealer()).isEqualTo(started.dealer());
+                    }
+                    case GameOver over -> {
+                        gameOvers++;
+                        assertThat(after.winner()).contains(over.winner());
+                    }
+                    default -> {
+                    }
+                }
+            }
+            assertThat(after.score()).as("seed %d, state %d", seed, i).isEqualTo(expected);
+            if (after.dealer() != before.dealer()) {
+                assertThat(events).contains(new DealStarted(after.dealer()));
+            }
+            if (after.phase() == Phase.DEAL_OVER || after.phase() == Phase.GAME_OVER) {
+                assertThat(events).filteredOn(DealScored.class::isInstance).hasSize(1);
+                assertThat(after.phase() == Phase.GAME_OVER).isEqualTo(after.score().winner().isPresent());
+            }
+        }
+        GameState last = states.getLast();
+        assertThat(last.phase()).as("seed %d", seed).isEqualTo(Phase.GAME_OVER);
+        assertThat(gameOvers).isEqualTo(1);
+        Team winner = last.winner().orElseThrow();
+        Team loser = winner == Team.NS ? Team.EW : Team.NS;
+        assertThat(last.score().of(winner)).isGreaterThanOrEqualTo(GameState.TARGET)
+                .isGreaterThan(last.score().of(loser));
+        assertThat(last.toAct()).isEmpty();
+        for (Seat seat : Seat.values()) {
+            assertThat(Engine.legalActions(last, seat)).isEmpty();
+            assertThat(Engine.decide(last, new Action.Pass(seat), rngOf(last)))
+                    .isEqualTo(new Decision.Rejected(RejectCode.GAME_OVER));
+            assertThat(Engine.viewFor(last, seat).score()).isEqualTo(last.score());
+        }
+        return scored;
     }
 
     /** A declared play, picked at random among the declared ones, 3 times in 4 when one is legal; else any action. */

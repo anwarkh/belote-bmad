@@ -23,6 +23,7 @@ import belote.domain.GameEvent.DealScored;
 import belote.domain.GameEvent.DealStarted;
 import belote.domain.GameEvent.Declared;
 import belote.domain.GameEvent.Doubled;
+import belote.domain.GameEvent.GameOver;
 import belote.domain.GameEvent.Passed;
 import belote.domain.GameEvent.Redealt;
 import belote.domain.GameEvent.Redoubled;
@@ -47,7 +48,27 @@ public final class Engine {
         Rng game = Rng.of(seed, 0);
         Seat dealer = Seat.values()[game.nextInt(Seat.values().length)];
         long dealSeed = game.nextLong();
-        return deal(dealer, dealSeed, GameState.Score.ZERO);
+        return deal(dealer, dealSeed, GameState.Score.ZERO, Optional.empty());
+    }
+
+    /**
+     * Deals the next deal of a game that goes on, once the table has shown the scored deal: the next dealer deals
+     * (FR-2) with a seed drawn from the current deal's {@code rng}, so one game seed replays the whole game (AD-12).
+     * The score and {@code recent.dealResult} are kept (FR-17); the rest of {@code recent} starts afresh. Emits
+     * {@link DealStarted}.
+     *
+     * @param rng {@code Rng.of(state.dealSeed(), state.rngCounter())}, as for {@link #decide}
+     * @throws IllegalStateException    outside {@code DEAL_OVER} (a programming error)
+     * @throws IllegalArgumentException if {@code rng} is not built from the state's deal seed and counter
+     */
+    public static Accepted nextDeal(GameState state, Rng rng) {
+        if (state.phase() != Phase.DEAL_OVER) {
+            throw new IllegalStateException("no next deal in phase " + state.phase());
+        }
+        checkRng(state, rng);
+        Seat newDealer = state.dealer().next();
+        GameState next = deal(newDealer, rng.nextLong(), state.score(), state.recent().dealResult());
+        return new Accepted(next, List.of(new DealStarted(newDealer)));
     }
 
     /**
@@ -58,9 +79,7 @@ public final class Engine {
      *                                  programming error)
      */
     public static Decision decide(GameState state, Action action, Rng rng) {
-        if (rng.seed() != state.dealSeed() || rng.counter() != state.rngCounter()) {
-            throw new IllegalArgumentException("rng is not Rng.of(state.dealSeed(), state.rngCounter())");
-        }
+        checkRng(state, rng);
         if (!legalActions(state, action.seat()).contains(action)) {
             return new Rejected(rejectCode(state, action));
         }
@@ -77,7 +96,16 @@ public final class Engine {
                 accepted.events());
     }
 
-    /** Every action {@code seat} may take now; empty when {@code seat} is not in {@code toAct}. */
+    private static void checkRng(GameState state, Rng rng) {
+        if (rng.seed() != state.dealSeed() || rng.counter() != state.rngCounter()) {
+            throw new IllegalArgumentException("rng is not Rng.of(state.dealSeed(), state.rngCounter())");
+        }
+    }
+
+    /**
+     * Every action {@code seat} may take now; empty when {@code seat} is not in {@code toAct}, so always empty in
+     * {@code DEAL_OVER} and {@code GAME_OVER}.
+     */
     public static List<Action> legalActions(GameState state, Seat seat) {
         if (!state.toAct().contains(seat)) {
             return List.of();
@@ -85,7 +113,7 @@ public final class Engine {
         return switch (state.phase()) {
             case BIDDING -> biddingActions(state, seat);
             case PLAYING -> playActions(state, seat);
-            case DEAL_OVER -> List.of();
+            case DEAL_OVER, GAME_OVER -> List.of();
         };
     }
 
@@ -175,7 +203,7 @@ public final class Engine {
         }
         if (last.isEmpty() && passes == Seat.values().length) {
             Seat newDealer = state.dealer().next();
-            GameState next = deal(newDealer, rng.nextLong(), state.score());
+            GameState next = deal(newDealer, rng.nextLong(), state.score(), state.recent().dealResult());
             return new Accepted(next,
                     List.of(new Passed(action.seat()), new Redealt(newDealer), new DealStarted(newDealer)));
         }
@@ -260,8 +288,9 @@ public final class Engine {
 
     /**
      * Plays the card into the current trick, recording its declaration if any (FR-11). A complete trick goes to its
-     * winner, who leads the next one (FR-7); the eighth ends the deal, which is then scored. Draws nothing from
-     * {@code rng}.
+     * winner, who leads the next one (FR-7); the eighth ends the deal, which is then scored and added to the score.
+     * The game is then over when a team wins with that score ({@link GameState.Score#winner}, FR-16), else the deal
+     * stays in {@code DEAL_OVER} until {@link #nextDeal}. Draws nothing from {@code rng}.
      */
     private static Accepted playCard(GameState state, PlayCard action, Rng rng) {
         Suit trump = state.contract().orElseThrow().trump();
@@ -295,7 +324,14 @@ public final class Engine {
                     declarations, recent, rng);
             DealResult result = Scoring.score(over);
             events.add(new DealScored(result));
-            return new Accepted(withRecent(over, recent.withDealResult(result)), events);
+            GameState.Score score = state.score().plus(result);
+            Optional<Team> winner = score.winner();
+            winner.ifPresent(team -> events.add(new GameOver(team)));
+            GameState scored = new GameState(winner.isPresent() ? Phase.GAME_OVER : Phase.DEAL_OVER, over.dealer(),
+                    over.hands(), over.toAct(), over.bids(), over.doubler(), over.passesSinceLastBid(),
+                    over.contract(), over.currentTrick(), over.tricks(), over.declarations(),
+                    recent.withDealResult(result), over.dealSeed(), over.rngCounter(), score);
+            return new Accepted(scored, events);
         }
         GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.winner(trump)), Optional.empty(), tricks,
                 declarations, recent, rng);
@@ -318,6 +354,9 @@ public final class Engine {
 
     /** Rejection code for an action not in {@code legalActions}, by the precedence documented on {@link RejectCode}. */
     private static RejectCode rejectCode(GameState state, Action action) {
+        if (state.phase() == Phase.GAME_OVER) {
+            return RejectCode.GAME_OVER;
+        }
         if (!state.toAct().contains(action.seat())) {
             return RejectCode.NOT_YOUR_TURN;
         }
@@ -333,9 +372,10 @@ public final class Engine {
     /**
      * Deals with {@code Rng.of(dealSeed, 0)}: Fisher-Yates on {@link Card#DECK}, then 8 cards per seat. The first
      * speaker is the seat after the dealer (FR-3). The state keeps the deal's counter, so its next deal seed is
-     * drawn from the same sequence.
+     * drawn from the same sequence. {@code recent} starts afresh but for {@code lastResult}, the last scored deal.
      */
-    private static GameState deal(Seat dealer, long dealSeed, GameState.Score score) {
+    private static GameState deal(Seat dealer, long dealSeed, GameState.Score score,
+            Optional<DealResult> lastResult) {
         Rng rng = Rng.of(dealSeed, 0);
         List<Card> deck = new ArrayList<>(Card.DECK);
         for (int i = deck.size() - 1; i > 0; i--) {
@@ -350,7 +390,8 @@ public final class Engine {
             hands.put(seat, deck.subList(i * CARDS_PER_HAND, (i + 1) * CARDS_PER_HAND));
             seat = seat.next();
         }
+        Recent recent = lastResult.map(Recent.NONE::withDealResult).orElse(Recent.NONE);
         return new GameState(Phase.BIDDING, dealer, hands, Set.of(dealer.next()), List.of(), Optional.empty(), 0,
-                Optional.empty(), Optional.empty(), List.of(), List.of(), Recent.NONE, dealSeed, rng.counter(), score);
+                Optional.empty(), Optional.empty(), List.of(), List.of(), recent, dealSeed, rng.counter(), score);
     }
 }

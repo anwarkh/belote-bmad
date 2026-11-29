@@ -13,12 +13,12 @@ import java.util.Set;
  * The whole game, immutable. Hidden information (hands, deal seed, {@link Rng} counter) lives here and never in a
  * {@link PlayerView}.
  *
- * @param phase              phase of the current deal
+ * @param phase              phase of the game
  * @param dealer             dealer of the current deal
  * @param hands              each seat's cards
  * @param toAct              the seats whose turn it is: the next speaker while bidding, or after a double the
  *                           doubled-team seats that have not passed yet (in no fixed order); during play the seat
- *                           to play. Empty iff no seat can act, which for now is only {@code DEAL_OVER}
+ *                           to play. Empty iff no seat can act: in {@code DEAL_OVER} and {@code GAME_OVER}
  * @param bids               bids of the current deal, oldest first
  * @param doubler            the seat that doubled the last bid, empty until a double (FR-5)
  * @param passesSinceLastBid passes in a row since the last bid or double, or since the deal started when there is
@@ -32,7 +32,8 @@ import java.util.Set;
  *                           every seat
  * @param dealSeed           seed of the current deal (AD-12)
  * @param rngCounter         draws already made from {@code Rng.of(dealSeed, 0)}
- * @param score              cumulated game score
+ * @param score              cumulated game score, the last scored deal included; it has a winner
+ *                           ({@link Score#winner}) in {@code GAME_OVER} and never in {@code DEAL_OVER}
  */
 public record GameState(
         Phase phase,
@@ -57,12 +58,14 @@ public record GameState(
     public static final int DIX_DE_DER = 10;
     /** Points of a belote-rebelote, when both were declared (FR-11). */
     public static final int BELOTE_POINTS = 20;
+    /** Points a team must reach or pass to win the game, fixed in the MVP (FR-16). */
+    public static final int TARGET = 1000;
 
     public GameState {
         Objects.requireNonNull(phase, "phase");
         Objects.requireNonNull(dealer, "dealer");
         Objects.requireNonNull(toAct, "toAct");
-        if (toAct.isEmpty() != (phase == Phase.DEAL_OVER)) {
+        if (toAct.isEmpty() != (phase == Phase.DEAL_OVER || phase == Phase.GAME_OVER)) {
             throw new IllegalArgumentException("toAct " + toAct + " in phase " + phase);
         }
         Set<Seat> seats = EnumSet.noneOf(Seat.class); // EnumSet: seats always iterate N, E, S, W
@@ -78,6 +81,12 @@ public record GameState(
             throw new IllegalArgumentException("the current trick holds 1 to 3 cards: " + currentTrick);
         }
         Objects.requireNonNull(score, "score");
+        if (phase == Phase.GAME_OVER && score.winner().isEmpty()) {
+            throw new IllegalArgumentException("game over without a winner: " + score);
+        }
+        if (phase == Phase.DEAL_OVER && score.winner().isPresent()) {
+            throw new IllegalArgumentException("deal over with a winner, the game is over: " + score);
+        }
         EnumMap<Seat, List<Card>> copy = new EnumMap<>(Seat.class);
         for (Seat seat : Seat.values()) {
             copy.put(seat, List.copyOf(hands.getOrDefault(seat, List.of())));
@@ -134,12 +143,34 @@ public record GameState(
         return 0;
     }
 
+    /** The team that won the game, present iff the phase is {@code GAME_OVER} (FR-16). */
+    public Optional<Team> winner() {
+        return phase == Phase.GAME_OVER ? score.winner() : Optional.empty();
+    }
+
     /** Cumulated points of each team. */
     public record Score(int ns, int ew) {
         public static final Score ZERO = new Score(0, 0);
 
         public int of(Team team) {
             return team == Team.NS ? ns : ew;
+        }
+
+        /** This score plus the points each team scored in {@code result}. */
+        public Score plus(DealResult result) {
+            return new Score(ns + result.ns().points(), ew + result.ew().points());
+        }
+
+        /**
+         * The team that wins with this score, checked after each deal (FR-16): when a team has reached or passed
+         * {@link #TARGET}, the higher score wins; empty when no team has, or on an exact tie, which plays one more
+         * deal.
+         */
+        public Optional<Team> winner() {
+            if ((ns < TARGET && ew < TARGET) || ns == ew) {
+                return Optional.empty();
+            }
+            return Optional.of(ns > ew ? Team.NS : Team.EW);
         }
     }
 }

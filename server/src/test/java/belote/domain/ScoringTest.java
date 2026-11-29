@@ -289,6 +289,7 @@ class ScoringTest {
         assertThat(over.recent().dealResult()).contains(result);
         assertThat(over.recent().lastMove()).contains(new Recent.Move(Seat.W, last, false));
         assertThat(Engine.viewFor(over, Seat.E).recent().dealResult()).contains(result);
-        assertThat(over.score()).isEqualTo(GameState.Score.ZERO); // 2.6 adds the result to the score
+        assertThat(over.score()).isEqualTo(new GameState.Score(270, 0)); // the result is added to the score
+        assertThat(over.winner()).isEmpty();
     }
 }

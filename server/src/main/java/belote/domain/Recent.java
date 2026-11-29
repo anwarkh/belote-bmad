@@ -5,12 +5,15 @@ import java.util.Optional;
 
 /**
  * What just happened, shown to every seat: the last complete trick of the deal, the last accepted move, the last
- * belote or rebelote of the deal and the result of the deal once it is played out.
+ * belote or rebelote of the deal and the result of the last scored deal.
  *
  * @param lastTrick  the last complete trick of the current deal, empty before the first one is complete
- * @param lastMove   the last accepted player action, bids included, empty at the start of a game
+ * @param lastMove   the last accepted player action, bids included, empty at the start of a game and of each deal
+ *                   dealt by {@link Engine#nextDeal}
  * @param belote     the last belote or rebelote declared in the current deal, empty before the first one
- * @param dealResult the result of the current deal (FR-12 to FR-15), empty until its eighth trick is complete
+ * @param dealResult the result of the last scored deal (FR-12 to FR-15, FR-17): set by the eighth trick, kept
+ *                   across the next deal (redeals included) until the following one is scored; empty until the
+ *                   first deal of the game is scored
  */
 public record Recent(Optional<Trick> lastTrick, Optional<Move> lastMove, Optional<Declared> belote,
         Optional<DealResult> dealResult) {

@@ -3,8 +3,8 @@ package belote.domain;
 import java.util.Objects;
 
 /**
- * The result of a played-out deal (FR-12 to FR-15), computed by {@link Scoring}. It is not added to the game score
- * here: entry 2.6 does that.
+ * The result of a played-out deal (FR-12 to FR-15), computed by {@link Scoring}. {@link Engine} adds its points to
+ * the game score ({@link GameState.Score#plus}).
  *
  * @param contract the contract played
  * @param made     whether the taker's team made it

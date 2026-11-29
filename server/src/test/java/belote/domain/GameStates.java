@@ -16,7 +16,8 @@ import java.util.Set;
  * seat minus the cards that seat played in the tricks; {@code toAct} the seat after the last speaker (after a
  * double, both doubled-team seats), deal seed 1, counter 0, score 0/0. Setting a contract moves the state to
  * {@code PLAYING} with the seat to play to act (see {@link #trick}), or to {@code DEAL_OVER} after 8 tricks, with
- * {@code recent.dealResult} set by {@link Scoring#score}.
+ * {@code recent.dealResult} set by {@link Scoring#score}; the score is the cumulated one as given, the builder never
+ * adds the deal to it.
  */
 final class GameStates {
 
@@ -41,6 +42,33 @@ final class GameStates {
 
     static GameStates bidding() {
         return new GameStates();
+    }
+
+    /**
+     * Dealer N, trump hearts once a contract is set, one card from the end: 7 tricks and the 3-card eighth trick,
+     * where W is left to play its 7H. Every trick holds one suit and goes to its highest card: W wins the first three
+     * (JH 9H AH TH, then the diamond and club jacks to sevens) for 59 card points, S the rest and the dix de der for
+     * 103. So a contract of S at 100 is made, NS 100 / EW 60, and one of W at 80 fails, NS 160 / EW 0. Set the
+     * contract and the score.
+     */
+    static GameStates oneCardFromTheEnd() {
+        return sevenTricks().trick(Seat.S, "KH", "QH", "8H");
+    }
+
+    /** {@link #oneCardFromTheEnd} played out: W's 7H completes the eighth trick, so the state is {@code DEAL_OVER}. */
+    static GameStates playedOut() {
+        return sevenTricks().trick(Seat.S, "KH", "QH", "8H", "7H");
+    }
+
+    private static GameStates sevenTricks() {
+        return bidding().dealer(Seat.N)
+                .trick(Seat.W, "JH", "9H", "AH", "TH")
+                .trick(Seat.W, "JD", "9D", "8D", "7D")
+                .trick(Seat.W, "JC", "9C", "8C", "7C")
+                .trick(Seat.W, "QS", "AS", "KS", "TS")
+                .trick(Seat.S, "JS", "9S", "8S", "7S")
+                .trick(Seat.S, "AD", "TD", "KD", "QD")
+                .trick(Seat.S, "AC", "TC", "KC", "QC");
     }
 
     GameStates dealer(Seat dealer) {

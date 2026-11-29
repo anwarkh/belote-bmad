@@ -3,7 +3,7 @@ package belote.domain;
 /** What an accepted action did. Public information only: no event carries a hand or a seed. */
 public sealed interface GameEvent {
 
-    /** A new deal is dealt by {@code dealer}. */
+    /** A new deal is dealt by {@code dealer}: after a redeal (FR-6) or by {@link Engine#nextDeal}. */
     record DealStarted(Seat dealer) implements GameEvent {
     }
 
@@ -46,5 +46,12 @@ public sealed interface GameEvent {
 
     /** The played-out deal is scored (FR-12 to FR-15). Emitted right after {@link DealPlayed}. */
     record DealScored(DealResult result) implements GameEvent {
+    }
+
+    /**
+     * The game is over: {@code winner} reached the target first, or with the higher score (FR-16). Emitted right after
+     * the {@link DealScored} of the last deal.
+     */
+    record GameOver(Team winner) implements GameEvent {
     }
 }
