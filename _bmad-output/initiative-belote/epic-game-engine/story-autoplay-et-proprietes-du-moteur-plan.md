@@ -3,7 +3,7 @@ title: "AutoPlay et propriétés du moteur"
 type: 'feature'
 ticket: '7'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: 'b61e79d17ead17bdefb35daf38f6257ac72ed43f'
 route: 'full'
 route_source: 'auto'
