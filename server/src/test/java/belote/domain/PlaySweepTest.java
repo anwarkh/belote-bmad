@@ -10,13 +10,15 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 import belote.domain.Action.PlayCard;
+import belote.domain.DealResult.Line;
 import belote.domain.Decision.Accepted;
+import belote.domain.GameEvent.DealScored;
 
 /**
  * Whole deals played from many seeds by random choice among {@code legalActions}, bidding included, declarations
  * favoured when offered. At every state, every candidate (a card play of each of the 32 cards with each declaration
  * and every bidding action, for every seat) is accepted iff it is legal; every deal played out totals 162 card
- * points over 8 tricks, and 0 or 20 belote points (FR-7 to FR-12).
+ * points over 8 tricks, 0 or 20 belote points, and is scored once by its barème line (FR-7 to FR-15).
  */
 class PlaySweepTest {
 
@@ -30,6 +32,7 @@ class PlaySweepTest {
         for (long seed = 0; seed < SEEDS; seed++) {
             GameState state = Engine.newGame(seed);
             Rng chooser = Rng.of(seed ^ 0x2545F4914F6CDD1DL, 0);
+            List<GameEvent> scored = new ArrayList<>();
             for (int step = 0; step < 500 && state.phase() != Phase.DEAL_OVER; step++) {
                 assertCandidates(state);
                 if (state.phase() == Phase.PLAYING) {
@@ -40,11 +43,14 @@ class PlaySweepTest {
                 Seat seat = toAct.get(chooser.nextInt(toAct.size()));
                 List<Action> legal = Engine.legalActions(state, seat);
                 assertThat(legal).as("legal actions of %s on %s", seat, state).isNotEmpty();
-                state = ((Accepted) Engine.decide(state, choose(legal, chooser), rngOf(state))).state();
+                Accepted accepted = (Accepted) Engine.decide(state, choose(legal, chooser), rngOf(state));
+                accepted.events().stream().filter(DealScored.class::isInstance).forEach(scored::add);
+                state = accepted.state();
             }
             assertThat(state.phase()).as("seed %d", seed).isEqualTo(Phase.DEAL_OVER);
             assertCandidates(state);
             assertDealOver(state);
+            assertThat(scored).as("seed %d", seed).containsExactly(new DealScored(state.recent().dealResult().get()));
             dealsOver++;
             if (state.belotePoints(Team.NS) + state.belotePoints(Team.EW) == GameState.BELOTE_POINTS) {
                 beloteDeals++;
@@ -144,5 +150,73 @@ class PlaySweepTest {
                     .isEqualTo(earned ? GameState.BELOTE_POINTS : 0);
         }
         assertThat(state.recent().lastTrick()).contains(state.tricks().getLast());
+        assertDealResult(state);
+    }
+
+    /**
+     * {@code recent.dealResult} is the deal's own: its figures come from the state, and the points of both teams are
+     * those its barème line pays (FR-12 to FR-15).
+     */
+    private static void assertDealResult(GameState state) {
+        assertThat(state.recent().dealResult()).as("deal result").isPresent();
+        DealResult result = state.recent().dealResult().get();
+        Contract contract = state.contract().orElseThrow();
+        assertThat(result.contract()).isEqualTo(contract);
+        assertThat(result.made()).isEqualTo(result.line().made());
+        assertThat(result.ns().cardPoints() + result.ew().cardPoints()).isEqualTo(162);
+        Team takerTeam = contract.taker().team();
+        Team defenseTeam = takerTeam == Team.NS ? Team.EW : Team.NS;
+        for (Team team : Team.values()) {
+            DealResult.TeamResult figures = result.of(team);
+            assertThat(figures.cardPoints()).isEqualTo(state.cardPoints(team));
+            assertThat(figures.rounded()).isEqualTo(Scoring.round(state.cardPoints(team)));
+            assertThat(figures.belote()).isIn(0, state.belotePoints(team));
+        }
+        DealResult.TeamResult taker = result.of(takerTeam);
+        DealResult.TeamResult defense = result.of(defenseTeam);
+        boolean allTricks = state.tricks().stream()
+                .allMatch(trick -> trick.winner(contract.trump()).team() == takerTeam);
+        boolean reached = Scoring.round(state.cardPoints(takerTeam)) + state.belotePoints(takerTeam)
+                >= contract.value();
+        Line expected;
+        if (contract.isCapot()) {
+            expected = allTricks ? Line.CAPOT_MADE : Line.CAPOT_FAILED;
+        } else {
+            boolean made = allTricks || reached;
+            expected = switch (contract.level()) {
+                case SIMPLE -> !made ? Line.SIMPLE_FAILED : allTricks ? Line.UNANNOUNCED_CAPOT : Line.SIMPLE_MADE;
+                case DOUBLED -> made ? Line.DOUBLED_MADE : Line.DOUBLED_FAILED;
+                case REDOUBLED -> made ? Line.REDOUBLED_MADE : Line.REDOUBLED_FAILED;
+            };
+        }
+        assertThat(result.line()).as("line of %s", result).isEqualTo(expected);
+        if (result.line() == Line.SIMPLE_MADE) {
+            assertThat(taker.belote()).isEqualTo(state.belotePoints(takerTeam));
+            assertThat(defense.belote()).isEqualTo(state.belotePoints(defenseTeam));
+            assertThat(taker.rounded() + state.belotePoints(takerTeam)).isGreaterThanOrEqualTo(contract.value());
+            assertThat(allTricks).isFalse();
+            assertThat(taker.points()).isEqualTo(taker.rounded() + state.belotePoints(takerTeam));
+            assertThat(defense.points()).isEqualTo(defense.rounded() + state.belotePoints(defenseTeam));
+            return;
+        }
+        int base = switch (result.line()) {
+            case SIMPLE_FAILED -> 160;
+            case DOUBLED_MADE, DOUBLED_FAILED -> 320;
+            case REDOUBLED_MADE, REDOUBLED_FAILED -> 640;
+            case CAPOT_MADE, CAPOT_FAILED -> 500;
+            case UNANNOUNCED_CAPOT -> 250;
+            case SIMPLE_MADE -> throw new AssertionError();
+        };
+        if (result.made()) {
+            // the defense is not paid: it scores 0 and loses its belote (FR-15)
+            assertThat(taker.points()).isEqualTo(base + state.belotePoints(takerTeam));
+            assertThat(defense.points()).isZero();
+            assertThat(defense.belote()).isZero();
+        } else {
+            assertThat(allTricks).isFalse();
+            assertThat(taker.points()).isZero();
+            assertThat(taker.belote()).isZero();
+            assertThat(defense.points()).isEqualTo(base + state.belotePoints(defenseTeam));
+        }
     }
 }

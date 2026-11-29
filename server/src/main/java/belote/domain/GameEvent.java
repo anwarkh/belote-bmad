@@ -43,4 +43,8 @@ public sealed interface GameEvent {
     /** The eighth trick is complete: the deal is played out. Emitted right after the last {@link TrickWon}. */
     record DealPlayed() implements GameEvent {
     }
+
+    /** The played-out deal is scored (FR-12 to FR-15). Emitted right after {@link DealPlayed}. */
+    record DealScored(DealResult result) implements GameEvent {
+    }
 }

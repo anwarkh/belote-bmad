@@ -17,6 +17,7 @@ import belote.domain.Decision.Accepted;
 import belote.domain.Decision.Rejected;
 import belote.domain.GameEvent.CardPlayed;
 import belote.domain.GameEvent.DealPlayed;
+import belote.domain.GameEvent.DealScored;
 import belote.domain.GameEvent.TrickWon;
 
 /**
@@ -185,7 +186,8 @@ class CardPlayTest {
             last = assertAccepted(state, Engine.legalActions(state, seat).getFirst());
             state = last.state();
         }
-        assertThat(last.events()).endsWith(new TrickWon(state.tricks().getLast()), new DealPlayed());
+        assertThat(last.events()).endsWith(new TrickWon(state.tricks().getLast()), new DealPlayed(),
+                new DealScored(Scoring.score(state)));
 
         assertThat(state.phase()).isEqualTo(Phase.DEAL_OVER);
         assertThat(state.toAct()).isEmpty();
@@ -220,7 +222,8 @@ class CardPlayTest {
         assertThat(led.events()).containsExactly(new CardPlayed(Seat.W, Card.parse("AS")));
         assertThat(led.state().recent())
                 .isEqualTo(new Recent(Optional.empty(),
-                        Optional.of(new Recent.Move(Seat.W, play(Seat.W, "AS"), false)), Optional.empty()));
+                        Optional.of(new Recent.Move(Seat.W, play(Seat.W, "AS"), false)), Optional.empty(),
+                        Optional.empty()));
         assertThat(led.state().currentTrick()).contains(trick(Seat.W, "AS"));
         assertThat(led.state().toAct()).containsExactly(Seat.S);
 
@@ -229,7 +232,8 @@ class CardPlayTest {
         Accepted fourth = assertAccepted(state, play(Seat.N, "7C"));
         Trick complete = trick(Seat.W, "AS", "7H", "7D", "7C");
         assertThat(fourth.state().recent()).isEqualTo(new Recent(Optional.of(complete),
-                Optional.of(new Recent.Move(Seat.N, play(Seat.N, "7C"), false)), Optional.empty()));
+                Optional.of(new Recent.Move(Seat.N, play(Seat.N, "7C"), false)), Optional.empty(),
+                Optional.empty()));
         assertThat(fourth.state().currentTrick()).isEmpty();
         assertThat(fourth.state().toAct()).containsExactly(Seat.S); // S trumped
         assertRejected(fourth.state(), play(Seat.N, "8C"), RejectCode.NOT_YOUR_TURN);

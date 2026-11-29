@@ -19,6 +19,7 @@ import belote.domain.GameEvent.BidPlaced;
 import belote.domain.GameEvent.BiddingClosed;
 import belote.domain.GameEvent.CardPlayed;
 import belote.domain.GameEvent.DealPlayed;
+import belote.domain.GameEvent.DealScored;
 import belote.domain.GameEvent.DealStarted;
 import belote.domain.GameEvent.Declared;
 import belote.domain.GameEvent.Doubled;
@@ -259,7 +260,8 @@ public final class Engine {
 
     /**
      * Plays the card into the current trick, recording its declaration if any (FR-11). A complete trick goes to its
-     * winner, who leads the next one (FR-7); the eighth ends the deal. Draws nothing from {@code rng}.
+     * winner, who leads the next one (FR-7); the eighth ends the deal, which is then scored. Draws nothing from
+     * {@code rng}.
      */
     private static Accepted playCard(GameState state, PlayCard action, Rng rng) {
         Suit trump = state.contract().orElseThrow().trump();
@@ -291,7 +293,9 @@ public final class Engine {
             events.add(new DealPlayed());
             GameState over = played(state, Phase.DEAL_OVER, hands, Set.of(), Optional.empty(), tricks,
                     declarations, recent, rng);
-            return new Accepted(over, events);
+            DealResult result = Scoring.score(over);
+            events.add(new DealScored(result));
+            return new Accepted(withRecent(over, recent.withDealResult(result)), events);
         }
         GameState next = played(state, Phase.PLAYING, hands, Set.of(trick.winner(trump)), Optional.empty(), tricks,
                 declarations, recent, rng);

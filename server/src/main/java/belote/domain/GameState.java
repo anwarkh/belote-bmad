@@ -99,7 +99,8 @@ public record GameState(
 
     /**
      * Card points of the tricks {@code team} won in this deal, plus the 10 of the dix de der when it won the eighth
-     * trick (FR-12). Both teams total 162 once the deal is played out. Not rounded: entry 2.5 rounds and scores.
+     * trick (FR-12). Both teams total 162 once the deal is played out. Not rounded: {@link Scoring} rounds and
+     * scores.
      */
     public int cardPoints(Team team) {
         if (contract.isEmpty()) {
@@ -121,7 +122,7 @@ public record GameState(
     /**
      * {@link #BELOTE_POINTS} when one seat of {@code team} declared both belote and rebelote in this deal, else 0
      * (FR-11). Only one seat can hold the trump king and queen, so at most one team gets them. Whether a failed
-     * contract keeps them is entry 2.5's business (FR-15).
+     * contract keeps them is decided by {@link Scoring} (FR-15).
      */
     public int belotePoints(Team team) {
         for (Seat seat : Seat.values()) {

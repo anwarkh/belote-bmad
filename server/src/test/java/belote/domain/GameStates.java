@@ -15,7 +15,8 @@ import java.util.Set;
  * get the cards of {@link Card#DECK} that no chosen hand or trick holds, in order, starting after the dealer, 8 per
  * seat minus the cards that seat played in the tricks; {@code toAct} the seat after the last speaker (after a
  * double, both doubled-team seats), deal seed 1, counter 0, score 0/0. Setting a contract moves the state to
- * {@code PLAYING} with the seat to play to act (see {@link #trick}), or to {@code DEAL_OVER} after 8 tricks.
+ * {@code PLAYING} with the seat to play to act (see {@link #trick}), or to {@code DEAL_OVER} after 8 tricks, with
+ * {@code recent.dealResult} set by {@link Scoring#score}.
  */
 final class GameStates {
 
@@ -178,10 +179,18 @@ final class GameStates {
             throw new IllegalStateException("declarations need a contract");
         }
         Recent recent = new Recent(tricks.isEmpty() ? Optional.empty() : Optional.of(tricks.getLast()),
-                Optional.empty(), declarations.isEmpty() ? Optional.empty() : Optional.of(declarations.getLast()));
-        return new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
+                Optional.empty(), declarations.isEmpty() ? Optional.empty() : Optional.of(declarations.getLast()),
+                Optional.empty());
+        GameState state = new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
                 Optional.ofNullable(contract), Optional.ofNullable(currentTrick), tricks, declarations, recent,
                 dealSeed, rngCounter, score);
+        if (phase != Phase.DEAL_OVER) {
+            return state;
+        }
+        // a played-out deal is scored, as the engine does
+        return new GameState(phase, dealer, dealt, acting, bids, Optional.ofNullable(doubler), passCount,
+                Optional.ofNullable(contract), Optional.ofNullable(currentTrick), tricks, declarations,
+                recent.withDealResult(Scoring.score(state)), dealSeed, rngCounter, score);
     }
 
     private static void hold(Set<Card> held, Card card) {
