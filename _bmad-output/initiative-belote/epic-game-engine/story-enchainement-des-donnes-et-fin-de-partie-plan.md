@@ -3,7 +3,7 @@ title: "Enchaînement des donnes et fin de partie"
 type: 'feature'
 ticket: '6'
 created: '2026-11-29'
-status: 'built'
+status: 'done'
 baseline_revision: '6d10c869cf933a80687a16bcb7036f4cb5eace03'
 route: 'full'
 route_source: 'auto'
