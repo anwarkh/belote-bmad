@@ -8,8 +8,8 @@ import java.util.Optional;
  * belote or rebelote of the deal and the result of the last scored deal.
  *
  * @param lastTrick  the last complete trick of the current deal, empty before the first one is complete
- * @param lastMove   the last accepted player action, bids included, empty at the start of a game and of each deal
- *                   dealt by {@link Engine#nextDeal}
+ * @param lastMove   the last accepted player action, bids and auto-played ones included, empty at the start of a
+ *                   game and of each deal dealt by {@link Engine#nextDeal}
  * @param belote     the last belote or rebelote declared in the current deal, empty before the first one
  * @param dealResult the result of the last scored deal (FR-12 to FR-15, FR-17): set by the eighth trick, kept
  *                   across the next deal (redeals included) until the following one is scored; empty until the
@@ -24,7 +24,8 @@ public record Recent(Optional<Trick> lastTrick, Optional<Move> lastMove, Optiona
     /**
      * An accepted action by {@code seat}.
      *
-     * @param auto true when the server played it for the seat (FR-19); always false until entry 2.7
+     * @param auto true when the action came from an {@link Action.AutoPlay}: the server played it for the seat (FR-19,
+     *             FR-20); {@code action} is then the player action the engine chose
      */
     public record Move(Seat seat, Action action, boolean auto) {
         public Move {

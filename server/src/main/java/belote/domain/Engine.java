@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import belote.domain.Action.AutoPlay;
 import belote.domain.Action.Double;
 import belote.domain.Action.Pass;
 import belote.domain.Action.PlaceBid;
@@ -31,7 +32,9 @@ import belote.domain.GameEvent.TrickWon;
 
 /**
  * The pure rules engine (AD-2): no IO, no clock, randomness only through the {@link Rng} it is given (AD-12).
- * {@link #legalActions} is the only legality check: {@link #decide} accepts an action iff it is in that list.
+ * {@link #legalActions} is the only legality check for player actions: {@link #decide} accepts a player action iff
+ * it is in that list. The engine action {@link AutoPlay} is never in it: {@code decide} turns it into the player action
+ * the engine picks (FR-19, FR-20).
  */
 public final class Engine {
 
@@ -72,7 +75,8 @@ public final class Engine {
     }
 
     /**
-     * Applies {@code action} if it is legal. An illegal action is a {@link Rejected}, never an exception (AD-11).
+     * Applies {@code action} if it is legal. An illegal action is a {@link Rejected}, never an exception (AD-11). An
+     * {@link AutoPlay} is applied as the player action the engine picks for its seat (see {@link #autoPlay}).
      *
      * @param rng {@code Rng.of(state.dealSeed(), state.rngCounter())}; the accepted state stores its counter
      * @throws IllegalArgumentException if {@code rng} is not built from the state's deal seed and counter (a
@@ -80,20 +84,73 @@ public final class Engine {
      */
     public static Decision decide(GameState state, Action action, Rng rng) {
         checkRng(state, rng);
+        if (action instanceof AutoPlay auto) {
+            return autoPlay(state, auto, rng);
+        }
         if (!legalActions(state, action.seat()).contains(action)) {
             return new Rejected(rejectCode(state, action));
         }
+        return apply(state, action, rng, false);
+    }
+
+    /**
+     * Plays for {@code auto.seat()} (FR-19, FR-20, AD-14). Accepted iff the game is not over, the seat is in
+     * {@code toAct} (after a double, either doubled-team seat) and, for {@code FORCED}, {@link #forcedSeat} is that
+     * seat. While bidding it is exactly {@link Pass}, redeal after four passes included (FR-6). While playing it is a
+     * {@link PlayCard} without declaration, the card drawn by {@code rng.nextInt(n)} among the seat's {@code n} legal
+     * cards in hand order (AD-12), so the accepted state's counter includes that draw. The events are those of the
+     * chosen action, and {@code recent.lastMove} is that action, marked {@code auto}.
+     */
+    private static Decision autoPlay(GameState state, AutoPlay auto, Rng rng) {
+        Seat seat = auto.seat();
+        if (state.phase() == Phase.GAME_OVER) {
+            return new Rejected(RejectCode.GAME_OVER);
+        }
+        if (!state.toAct().contains(seat)) {
+            return new Rejected(RejectCode.NOT_YOUR_TURN);
+        }
+        if (auto.reason() == AutoPlay.Reason.FORCED && !forcedSeat(state).equals(Optional.of(seat))) {
+            return new Rejected(RejectCode.NOT_FORCED);
+        }
+        Action chosen = switch (state.phase()) {
+            case BIDDING -> new Pass(seat);
+            case PLAYING -> {
+                Suit trump = state.contract().orElseThrow().trump();
+                List<Card> cards = legalCards(state.hand(seat), state.currentTrick(), seat, trump);
+                yield new PlayCard(seat, cards.get(rng.nextInt(cards.size())));
+            }
+            // toAct is empty in DEAL_OVER, and GAME_OVER is rejected above
+            case DEAL_OVER, GAME_OVER -> throw new IllegalStateException("no seat to act in " + state.phase());
+        };
+        return apply(state, chosen, rng, true);
+    }
+
+    /** Applies the legal player action {@code action} and records it as the last move, bids included. */
+    private static Accepted apply(GameState state, Action action, Rng rng, boolean auto) {
         Accepted accepted = switch (action) {
             case PlaceBid bid -> placeBid(state, bid, rng);
             case Pass pass -> pass(state, pass, rng);
             case Double d -> doubleBid(state, d, rng);
             case Redouble redouble -> redouble(state, redouble, rng);
             case PlayCard play -> playCard(state, play, rng);
+            case AutoPlay a -> throw new IllegalStateException("AutoPlay goes through autoPlay: " + a);
         };
-        // every accepted player action is the last move, bids included; auto stays false until entry 2.7
-        Recent.Move move = new Recent.Move(action.seat(), action, false);
+        Recent.Move move = new Recent.Move(action.seat(), action, auto);
         return new Accepted(withRecent(accepted.state(), accepted.state().recent().withLastMove(move)),
                 accepted.events());
+    }
+
+    /**
+     * The seat the table must auto-play at once with {@code AutoPlay(FORCED)} (FR-20): present iff the phase is
+     * {@code PLAYING} and the seat to play has exactly one legal action, that is one legal card and no declaration
+     * offered with it. So a lone legal trump king or queen with belote or rebelote offered is not forced: the player
+     * plays it, with the normal chrono, and chooses whether to declare (FR-11, precisions-regles).
+     */
+    public static Optional<Seat> forcedSeat(GameState state) {
+        if (state.phase() != Phase.PLAYING) {
+            return Optional.empty();
+        }
+        return state.toAct().stream().filter(seat -> legalActions(state, seat).size() == 1).findFirst();
     }
 
     private static void checkRng(GameState state, Rng rng) {

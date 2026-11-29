@@ -3,8 +3,9 @@ package belote.domain;
 import java.util.Objects;
 
 /**
- * A player action. Building one never checks the rules: an out-of-range bid is a valid object that
- * {@link Engine#decide} rejects (AD-11).
+ * An action sent to {@link Engine#decide}: a player action, or the engine action {@link AutoPlay} sent by the table.
+ * Building one never checks the rules: an out-of-range bid is a valid object that {@link Engine#decide} rejects
+ * (AD-11).
  */
 public sealed interface Action {
 
@@ -52,6 +53,28 @@ public sealed interface Action {
         /** Plays {@code card} without declaring anything. */
         public PlayCard(Seat seat, Card card) {
             this(seat, card, Declaration.NONE);
+        }
+    }
+
+    /**
+     * An engine action sent by the table, never by a client, to play for {@code seat} (FR-19, FR-20, AD-14): a pass
+     * while bidding, a legal card drawn with the deal's {@link Rng} while playing, never a declaration. It is never
+     * offered in {@link Engine#legalActions}.
+     */
+    record AutoPlay(Seat seat, Reason reason) implements Action {
+        public AutoPlay {
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(reason, "reason");
+        }
+
+        /** Why the table plays for the seat. */
+        public enum Reason {
+            /** The seat's chrono ran out (FR-19). */
+            TIMEOUT,
+            /** The seat has a single legal action, per {@link Engine#forcedSeat} (FR-20). */
+            FORCED,
+            /** The seat is absent (FR-21 to FR-24). */
+            ABSENT
         }
     }
 }
