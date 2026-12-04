@@ -147,7 +147,7 @@ La partie ne doit jamais rester bloquée. Un joueur **inactif** est connecté ma
 - **FR-25.** Le joueur déconnecté reprend sa place s'il revient avant d'avoir été remplacé. Il reprend la main au coup suivant, dans la situation où se trouve alors la partie.
 - **FR-26.** Le remplaçant arrive dans la situation exacte du joueur parti : même main, même siège, même équipe, même partie en cours. Le score de la partie et celui de la série sont conservés.
 - **FR-27.** Dès qu'il ne reste plus aucun joueur connecté à la table, humain ou robot (FR-43), la partie est annulée immédiatement et la table disparaît (FR-46).
-- **FR-47.** Quand les quatre sièges sont absents, la partie est annulée et la table disparaît (FR-46), au lieu de redistribuer sans fin. Un siège compte comme absent après 3 coups joués automatiquement d'affilée, au chrono (FR-19) ou pendant une déconnexion (FR-23). Un coup forcé (FR-20) ne compte pas, et un coup joué par le joueur remet son compte à zéro. Cette règle ne dépend pas de FR-21. `[ASSUMPTION]` seuil de 3 et coups comptés.
+- **FR-47.** Quand les quatre sièges sont absents, la partie est annulée et la table disparaît (FR-46), au lieu de redistribuer sans fin. Un siège compte comme absent après 3 coups joués automatiquement d'affilée, au chrono (FR-19) ou pendant une déconnexion (FR-23). Un coup forcé (FR-20) ne compte pas, et un coup joué par le joueur remet son compte à zéro. Cette règle ne dépend pas de FR-21.
 
 ### 2.5 Outils de test et de mesure
 
@@ -256,5 +256,4 @@ Le plan est décidé à l'avance. En cas de retard, on coupe dans cet ordre :
 - `[ASSUMPTION]` FR-42 : les tables en mode test n'apparaissent pas dans le lobby.
 - `[ASSUMPTION]` FR-43 : les robots déclarent la belote au hasard.
 - `[ASSUMPTION]` FR-45 : page d'administration protégée par un secret, et compteur qui sépare robots et mode test des parties réelles.
-- `[ASSUMPTION]` FR-47 : un siège est absent après 3 coups automatiques d'affilée (chrono ou déconnexion, coups forcés exclus). À confirmer à l'inception de l'epic 3.
 - `[OPEN]` §6 : seuils chiffrés après le lancement et contre-indicateurs. Responsable : l'auteur. À revoir après la mise en ligne.

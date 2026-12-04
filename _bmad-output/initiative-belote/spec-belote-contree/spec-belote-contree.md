@@ -97,7 +97,6 @@ Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous 
   - après un redémarrage, le chrono repart à 15 s ;
   - un pli complet reste visible 1,5 s, et le décompte d'une donne 5 s ;
   - seul un dépassement du chrono compte pour l'inactivité (architecture, Q-3).
-- Table que personne ne joue (CAP-6) : un siège compte comme absent après 3 coups automatiques d'affilée, dus au chrono ou à une déconnexion. Les coups forcés ne comptent pas, et un coup joué par le joueur remet son compteur à zéro. À confirmer à l'inception de l'epic 3.
 
 ## Open Questions
 

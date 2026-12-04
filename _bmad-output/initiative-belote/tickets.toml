@@ -38,7 +38,7 @@ after = [{ epic = 4, needs = "la gestion des connexions perdues, qui compte auss
 id = 6
 slug = "epic-absences-comfort"
 title = "Absences : le confort"
-covers = ["CAP-7", "CAP-2"]
+covers = ["CAP-7", "CAP-2", "CAP-3"]  # CAP-3 : seulement les invitations (FR-35), venues de l'epic 3
 after = [{ epic = 5, needs = "les robots, pour tester absences et remplacement" }]
 
 [[epic]]

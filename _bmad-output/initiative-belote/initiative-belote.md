@@ -51,3 +51,4 @@ Chemin de démonstration : l'epic 1 met une page en ligne, l'epic 3 y fait tourn
 - Decision: le choix de l'hébergeur et du domaine (architecture Q-1) est la première story de l'epic 1, réalisée par l'auteur (2026-11-21).
 - Open question: les seuils chiffrés après le lancement et les contre-indicateurs (PRD §6, `[OPEN]`). Aucun epic n'attend la réponse.
 - Source conflict: CAP-6 success — « une partie où aucun joueur n'agit va quand même jusqu'à 1000 points, uniquement par jeu automatique » vs FR-19 + FR-6 (le passe automatique redistribue sans fin) et la décision de l'auteur : une partie est annulée quand les quatre sièges sont absents (2026-11-22). À corriger dans la spec par `bmad-spec` ; l'epic qui livre FR-21 porte la règle.
+- Decision: les invitations (FR-35, part de CAP-3) passent de l'epic 3 à l'epic 6, avec le lobby et le remplacement. L'epic 3 forme les tables par le lien (inception de l'epic 3, 2026-12-04).

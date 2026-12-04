@@ -1,0 +1,112 @@
+# Découpage de l'epic 3, Une partie à quatre de bout en bout, dans l'ordre de build.
+
+[[entry]]
+id = 1
+type = "story"
+title = "Tracer bullet : quatre onglets, une table, une donne"
+description = "Pose la table de bout en bout. Le joueur saisit son pseudo, qui remplace le pseudo provisoire. Un joueur crée une table et reçoit le lien `/t/{tableId}`, que trois autres onglets ouvrent pour la rejoindre. Chacun clique sur un siège libre et se déclare prêt. La donne se joue avec des enchères simples et des cartes, jusqu'à son décompte. Côté serveur : le `TableActor` avec `TableState` et `SeatState`, le registre des tables dans le lobby et sa copie publiée pour le routage (AD-8), les commandes de table avec `cmdId` et le contrôle `(token, tableId, seat)` (AD-13), et une `tableView` par siège tirée de `viewFor`. Côté client : l'écran du pseudo, la route `/t/{tableId}`, les sièges, Prêt et un écran de jeu (main, actions de `legalActions`, pli en cours, score de la donne). Les fixtures de chaque nouveau message sont posées."
+verify = "Avec `docker compose up`, quatre onglets entrent avec quatre pseudos, rejoignent la même table par le lien, se déclarent prêts et jouent une donne jusqu'à son décompte. L'écran reste utilisable sur un téléphone de 360 px de large. Les tests du `TableActor` et des fixtures passent, Java et TypeScript."
+covers = ["E1", "E3", "E4", "E5"]
+after = ["1.5", "1.6", "2.5"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 2
+type = "story"
+title = "Chrono de 15 s, jeu automatique et coups forcés"
+description = "Le `TableActor` arme un minuteur de tour à jeton `(version, type)` pour chaque siège qui a la parole, les deux après un contre compris (AD-5). À échéance, il envoie `AutoPlay(timeout)`. Un coup seul possible, passe forcée comprise, part tout de suite en `AutoPlay(forced)`, sauf l'exception belote. La vue porte `turnRemainingMs` et marque un coup automatique. Le client affiche le chrono et signale le coup joué automatiquement."
+verify = "Des tests du `TableActor` avec horloge et planificateur manuels montrent qu'un tour s'arrête à 15 s par un coup automatique signalé dans la vue, qu'une carte ou une passe seule possible part sans attendre, qu'un jeton périmé est ignoré, et que les deux sièges contrés ont chacun leur chrono. À l'écran, le chrono décompte pour les quatre."
+covers = ["E6"]
+after = [1, "2.9"]
+hitl = false
+risk = "high"
+
+[[entry]]
+id = 3
+type = "story"
+title = "Enchaînement des donnes jusqu'à 1000 points"
+description = "Après chaque pli complet, la table le garde visible 1,5 s avant le chrono suivant. Après le huitième, elle montre ensuite le détail du décompte 5 s, puis appelle `nextDeal` (contrat `DEAL_OVER` de la rétro, A9). Un coup qui arrive pendant ce temps reçoit un refus qui n'est pas une erreur de joueur. La partie s'enchaîne jusqu'à la victoire à 1000, égalité exacte comprise. L'écran montre le dernier pli, le détail de chaque donne, le score cumulé et la fin de partie."
+verify = "Des tests du `TableActor` jouent une partie complète en `AutoPlay` jusqu'à 1000 points, avec les délais d'affichage pris dans `Timing`. À l'écran, quatre onglets voient chaque pli, chaque décompte, puis l'écran de fin de partie, y compris sur un téléphone de 360 px de large."
+covers = ["E5"]
+after = [2]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 4
+type = "story"
+title = "Contre, surcontre, capot et belote à l'écran"
+description = "Ajoute au protocole et à l'écran les enchères complètes, avec contre, surcontre et capot, et les déclarations de belote et de rebelote, chacune par un bouton. Ajoute aussi un code de refus propre à une déclaration non offerte (A8). La vue indique si la belote a été déclarée, même une fois la rebelote posée (A12)."
+verify = "Les fixtures des nouvelles commandes et du nouveau code passent, Java et TypeScript. Un test du domaine montre que la vue garde la belote déclarée après la rebelote. À l'écran, quatre onglets jouent une donne contrée puis surcontrée, et une belote-rebelote déclarée qui compte au décompte, y compris sur un téléphone de 360 px de large."
+covers = ["E5"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 5
+type = "story"
+title = "Annulation d'une table que personne ne joue"
+description = "Chaque `SeatState` compte ses coups automatiques d'affilée, au chrono ou pendant une déconnexion, et les coups forcés n'y entrent pas. Un coup joué par le joueur remet ce compte à zéro. Dans l'epic 3, un siège déconnecté est joué par `timeout`. L'epic 4 ajoutera `absent` à ce compte. Quand les quatre sièges sont absents, le `TableActor` annule la partie. Il réutilise la disparition de la table et le message d'accueil de l'entrée 6 (FR-47)."
+verify = "Des tests du `TableActor` montrent qu'une table laissée sans joueur est annulée après le 3e coup automatique du dernier siège, qu'un coup forcé ne compte pas, et qu'un coup joué remet le compte à zéro. Un onglet ouvert sur une table annulée revient à l'accueil avec le message."
+covers = ["E7"]
+after = [2, 6]
+hitl = false
+risk = "medium"
+references = ["architecture-belote-contree/architecture-belote-contree.md#ad-14"]
+
+[[entry]]
+id = 6
+type = "story"
+title = "Sièges avant la partie : changer, quitter et liens refusés"
+description = "Avant le début, un joueur peut changer de siège, ce qui annule son Prêt, ou quitter la table. Une session ne s'assoit qu'à une seule table et n'y occupe qu'un siège, hors mode test (AD-8). La table disparaît quand plus personne n'y est assis : elle quitte le registre du lobby, et ses clients reviennent à l'accueil avec un message. L'entrée 5 réutilise ce chemin. Un lien vers une table complète ou disparue renvoie à l'accueil avec un message."
+verify = "Des tests du `LobbyActor` et du `TableActor` couvrent le changement de siège, le départ, la disparition de la table vide, la seconde table et le second siège refusés, et les liens vers une table complète ou inconnue. À l'écran, ces cas se voient dans quatre onglets."
+covers = ["E3", "E4"]
+after = [1]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 7
+type = "story"
+title = "Retour au siège après un rechargement"
+description = "Le client envoie dans `hello.watchSeats` les sièges qu'il suit, et le serveur relie le siège au jeton, pas à la connexion (AD-7, AD-13). Une commande renvoyée avec un `cmdId` déjà traité reçoit le même résultat, sans nouvel effet (AD-14). Un joueur qui recharge la page, en attente ou en pleine donne, revient à son siège avec sa main et la `tableView` en cours. Les trois autres voient le même état."
+verify = "Un test d'adaptateur WebSocket ferme puis rouvre la connexion d'un siège en pleine donne, et montre que la `tableView` reçue est la même que celle des autres sièges, main comprise. À l'écran, recharger un onglet en pleine donne ramène au même siège."
+covers = ["E2"]
+after = [1]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 8
+type = "story"
+title = "Instantané de la table à chaque changement"
+description = "Encode `TableState`, avec `GameState` et `SeatState`, dans un format qui porte `schemaVersion`. À chaque changement, le `TableActor` l'enregistre par `SnapshotStore.save`, puis seulement diffuse. Les compteurs `started` et `finished` sont comptés dans la même transaction (AD-3, AD-10). Le `LobbyActor` compte `created` à la création de la table (`CounterStore.increment`, AD-10). Au démarrage, tant que la relecture n'existe pas (epic 4), tous les instantanés sont supprimés et la purge est journalisée (NFR-11). L'instantané est supprimé dans la même transaction que la disparition de la table, quelle qu'en soit la cause. La relecture est faite par l'epic 4."
+verify = "Des tests montrent qu'une vue n'est diffusée qu'après l'enregistrement de son instantané, que l'encodage relu redonne le même `TableState`, que `created`, `started` et `finished` sont comptés une fois par partie, qu'un démarrage ne laisse aucun instantané, et qu'aucun instantané ne reste après une table quittée ou annulée."
+covers = ["E9"]
+after = [3, 5, 6, "1.7"]
+hitl = false
+risk = "medium"
+
+[[entry]]
+id = 9
+type = "story"
+title = "Mode test : une personne aux quatre sièges"
+description = "Un paramètre caché, à la création, ouvre une table en mode test. Le mode est irréversible (AD-10). Une seule session y occupe les quatre sièges. Depuis un écran, elle change le siège qu'elle joue. Depuis quatre onglets, chacun suit un siège par `watchSeats`. Le chrono et le décompte s'appliquent comme dans une vraie partie. La table porte `test` dans son état et dans son résumé publié au lobby. Le filtrage de la liste des tables revient à l'epic 6. Le compteur classe la table en test."
+verify = "Une personne seule joue une partie complète en mode test, depuis un écran puis depuis quatre onglets. Un test montre que la table porte `test` dans son état et son résumé, et que `created`, `started` et `finished` portent `kind = test`."
+covers = ["E8"]
+after = [7, 8]
+hitl = false
+risk = "low"
+
+[[entry]]
+id = 10
+type = "story"
+title = "Refactor sweep"
+description = "Nettoyage décidé à son démarrage, à partir des plans et des remarques de revue reportées pendant l'epic. Aucun périmètre nouveau."
+verify = "Tous les tests passent dans le build de l'image redéployée par `deploy.sh`. Sur l'URL de production, quatre appareils, dont un téléphone de 360 px de large, jouent une partie jusqu'à 1000 points."
+covers = []
+after = [1, 2, 3, 4, 5, 6, 7, 8, 9, "1.3"]
+hitl = false
+risk = "low"
