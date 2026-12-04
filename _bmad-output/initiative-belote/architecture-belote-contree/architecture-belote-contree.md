@@ -7,8 +7,8 @@ paradigm: 'monolithe modulaire hexagonal, noyau fonctionnel + un acteur par tabl
 scope: 'MVP complet : moteur de jeu, lobby et tables, rythme et absences, outils de test, déploiement'
 status: final
 created: '2026-11-21'
-updated: '2026-11-21'
-binds: [FR-1..FR-46, NFR-1..NFR-12]
+updated: '2026-12-04'
+binds: [FR-1..FR-47, NFR-1..NFR-12]
 sources:
   - _bmad-output/initiative-belote/prd-belote-contree/prd-belote-contree.md
   - _bmad-output/initiative-belote/brief-belote-contree/brief-belote-contree.md
@@ -46,7 +46,7 @@ Toutes les décisions sont `[ADOPTED]` : l'auteur les valide en bloc. AD-1 et AD
 
 ### AD-1 — Un seul écrivain par table
 
-- **Binds:** FR-18 à FR-27, FR-35 à FR-41, FR-46, NFR-3
+- **Binds:** FR-18 à FR-27, FR-35 à FR-41, FR-46, FR-47, NFR-3
 - **Prevents:** les courses entre un coup et un chrono qui expire, les doubles jeux automatiques, et les états qui divergent entre joueurs.
 - **Rule:** Chaque table vivante a exactement un `TableActor`. Tout ce qui la touche est un message dans sa file, traité un par un : commande, minuteur échu, connexion perdue ou retrouvée, arrivée validée par le lobby. Aucun autre code ne lit l'état mutable d'une table ni ne l'écrit. Les autres composants reçoivent des copies immuables. Les acteurs reposent tous sur une classe unique `Actor<M>` : une file, un fil virtuel, la méthode `tell(M)`. Il n'y a pas d'appel bloquant de type requête-réponse : une réponse est un message. Un `ScheduledExecutorService` partagé ne fait que des `tell`.
 
@@ -176,13 +176,14 @@ Toutes les décisions sont `[ADOPTED]` : l'auteur les valide en bloc. AD-1 et AD
 
 ### AD-14 — État de table et jeu automatique
 
-- **Binds:** FR-19 à FR-23, FR-37, FR-39 à FR-41
-- **Prevents:** un état d'absence hors du versionnage, et un même siège joué deux fois par deux mécanismes.
+- **Binds:** FR-19 à FR-23, FR-37, FR-39 à FR-41, FR-47
+- **Prevents:** un état d'absence hors du versionnage, un même siège joué deux fois par deux mécanismes, et un compteur unique qui mélangerait l'inactivité (FR-21) et l'absence (FR-47).
 - **Rule:**
-  - **Contenu de l'état :** `TableState = { GameState (domaine), SeatState[4], version }`. `SeatState` contient : liaison à une session, connexion, compteur d'inactivité, pause consommée, Prêt, réponse à la revanche, dernier `cmdId` et son résultat.
+  - **Contenu de l'état :** `TableState = { GameState (domaine), SeatState[4], version }`. `SeatState` contient : liaison à une session, connexion, compteur d'inactivité, compteur d'absence, pause consommée, Prêt, réponse à la revanche, dernier `cmdId` et son résultat.
   - **Changements :** tout changement de `TableState`, qu'il passe par le moteur ou non, incrémente `version`, puis est sauvegardé (AD-3) et diffusé (AD-6).
   - **Jeu automatique :** le coup automatique est l'action moteur `AutoPlay(seat, reason ∈ {timeout, forced, absent})`. Seul le moteur choisit l'action et applique l'exception belote de FR-20. Seul l'acteur décide quand l'envoyer. Le moteur ne s'enchaîne jamais lui-même.
   - **Inactivité :** seul `reason = timeout` compte pour l'inactivité de FR-21. `[ASSUMPTION]`
+  - **Absence (FR-47) :** le compteur d'absence compte les coups `timeout` et `absent` d'affilée. Un coup `forced` ne le change pas, et un coup joué par le joueur le remet à zéro. Quand les quatre sièges atteignent 3, l'acteur annule la table (FR-46). Ce compteur ne dépend pas de celui de FR-21.
   - **Commande en double :** un `cmdId` déjà traité pour `(session, siège)` renvoie le même résultat, sans nouvel effet. Le client ne renvoie jamais une commande après une reconnexion : il se fie à la vue reçue.
 
 ### AD-15 — Une connexion et un store côté client
@@ -294,7 +295,7 @@ sequenceDiagram
 | Accès et identité (FR-28 à FR-30) | `LobbyActor`, `adapters.ws`, `connection.ts` | AD-7, AD-8 |
 | Lobby, tables, revanche, série (FR-31 à FR-41, FR-46) | `LobbyActor`, `TableActor` | AD-1, AD-3, AD-8, AD-14 |
 | Chrono et jeu automatique (FR-18 à FR-20) | `TableActor` + `domain` | AD-5, AD-14 |
-| Absences, pause, remplacement (FR-21 à FR-27) | `TableActor`, `adapters.ws` | AD-4, AD-9, AD-13, AD-14 |
+| Absences, pause, remplacement (FR-21 à FR-27, FR-47) | `TableActor`, `adapters.ws` | AD-4, AD-9, AD-13, AD-14 |
 | Outils de test et compteur (FR-42 à FR-45) | `robots/`, `/admin`, SQLite | AD-3, AD-10, AD-13 |
 | Interface mobile, navigateurs, langue (NFR-4 à NFR-6) | `client/` | AD-15, convention Langue |
 | Latence, capacité, cohérence (NFR-1, NFR-3, NFR-7) | un processus, acteurs, vues complètes | AD-1, AD-6, AD-16 |
