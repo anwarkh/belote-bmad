@@ -2,7 +2,7 @@
 title: "PRD : Belote contrée en ligne"
 status: final
 created: 2026-10-23
-updated: 2026-11-28
+updated: 2026-12-04
 ---
 
 # PRD : Belote contrée en ligne
@@ -61,7 +61,7 @@ Les identifiants FR sont stables : ils servent de références et ne suivent pas
 - **FR-39.** Un bouton « Revanche » est proposé à chaque joueur. Une nouvelle partie démarre quand les 4 joueurs ont accepté. Les sièges et les équipes ne changent pas.
 - **FR-40.** Le score de la série dure aussi longtemps que la table. Il suit l'équipe, et un remplacement ne le remet pas à zéro. Rien n'est conservé quand la table disparaît.
 - **FR-41.** Si un joueur quitte la table au lieu d'accepter la revanche, la table repasse en attente : son siège est libre et la série est conservée. Un joueur qui ne répond pas à la revanche dans un délai de 30 s est traité de la même façon.
-- **FR-46.** Une table disparaît quand il n'y a plus personne assis, ou quand plus aucun joueur assis n'est connecté (FR-27). Le score de la série disparaît avec elle (FR-40).
+- **FR-46.** Une table disparaît quand il n'y a plus personne assis, quand plus aucun joueur assis n'est connecté (FR-27), ou quand ses quatre sièges sont absents (FR-47). Le score de la série disparaît avec elle (FR-40).
 
 ### 2.3 Moteur de jeu
 
@@ -99,7 +99,7 @@ Le serveur arbitre une belote contrée à 4 joueurs, répartis en 2 équipes de 
 **Décompte d'une donne**
 
 - **FR-12.** On compte les points de plis de chaque équipe, dix de der compris (162 au total). Le total de chaque équipe est arrondi séparément à la dizaine la plus proche : 85 devient 90, 84 devient 80.
-- **FR-13.** Un contrat chiffré est réussi si les points arrondis du preneur, belote comprise, atteignent la valeur annoncée. Un capot annoncé est réussi si le preneur fait tous les plis. Règle maison assumée : la valeur annoncée ne fixe que le seuil de réussite, elle ne s'ajoute pas aux points marqués.
+- **FR-13.** Dans le décompte, « le preneur » désigne son équipe, pour le seuil comme pour le capot. Un contrat chiffré est réussi si les points arrondis du preneur, belote comprise, atteignent la valeur annoncée. Il l'est aussi, quels qu'en soient la valeur et le niveau, même à 170 ou 180, contré ou surcontré, si le preneur fait les 8 plis. Un capot annoncé est réussi si le preneur fait tous les plis. Règle maison assumée : la valeur annoncée ne fixe que le seuil de réussite, elle ne s'ajoute pas aux points marqués.
 - **FR-14.** Le serveur applique le barème suivant :
 
 | Situation | Preneur | Défense |
@@ -114,7 +114,7 @@ Le serveur arbitre une belote contrée à 4 joueurs, répartis en 2 équipes de 
 | Capot annoncé chuté | 0 | 500 (+20 si la défense a déclaré la belote) |
 | Capot non annoncé (le preneur fait tous les plis) | 250 (270 avec belote) | 0 |
 
-Priorité entre les lignes : un contrat simple où le preneur fait tous les plis est payé comme un capot non annoncé (250). Un contrat contré ou surcontré réussi est payé selon sa ligne (320 ou 640), même si le preneur fait tous les plis.
+Priorité entre les lignes : un contrat simple où le preneur fait tous les plis est payé comme un capot non annoncé (250, 270 avec belote), quelle que soit sa valeur. Un contrat contré ou surcontré réussi est payé selon sa ligne (320 ou 640), même si le preneur fait tous les plis.
 
 - **FR-15.** Belote dans le décompte :
   - quand le contrat chute, la belote du preneur est perdue. Celle de la défense lui reste acquise si elle l'a déclarée ;
@@ -147,6 +147,7 @@ La partie ne doit jamais rester bloquée. Un joueur **inactif** est connecté ma
 - **FR-25.** Le joueur déconnecté reprend sa place s'il revient avant d'avoir été remplacé. Il reprend la main au coup suivant, dans la situation où se trouve alors la partie.
 - **FR-26.** Le remplaçant arrive dans la situation exacte du joueur parti : même main, même siège, même équipe, même partie en cours. Le score de la partie et celui de la série sont conservés.
 - **FR-27.** Dès qu'il ne reste plus aucun joueur connecté à la table, humain ou robot (FR-43), la partie est annulée immédiatement et la table disparaît (FR-46).
+- **FR-47.** Quand les quatre sièges sont absents, la partie est annulée et la table disparaît (FR-46), au lieu de redistribuer sans fin. Un siège compte comme absent après 3 coups joués automatiquement d'affilée, au chrono (FR-19) ou pendant une déconnexion (FR-23). Un coup forcé (FR-20) ne compte pas, et un coup joué par le joueur remet son compte à zéro. Cette règle ne dépend pas de FR-21. `[ASSUMPTION]` seuil de 3 et coups comptés.
 
 ### 2.5 Outils de test et de mesure
 
@@ -196,7 +197,7 @@ Le plan est décidé à l'avance. En cas de retard, on coupe dans cet ordre :
 - le moteur de jeu (FR-1 à FR-17) ;
 - le chrono et le jeu automatique (FR-18 à FR-20), sur lesquels repose le principe « La partie ne s'arrête jamais toute seule » ;
 - la pause de reconnexion et le retour du joueur (FR-23, FR-25, FR-29) ;
-- l'annulation quand plus aucun joueur n'est connecté à la table, humain ou robot (FR-27) ;
+- l'annulation quand plus aucun joueur n'est connecté à la table, humain ou robot (FR-27), ou quand ses quatre sièges sont absents (FR-47) ;
 - les outils de test (FR-42 à FR-44), sur lesquels repose toute la validation.
 
 ### Hors périmètre du MVP
@@ -255,5 +256,5 @@ Le plan est décidé à l'avance. En cas de retard, on coupe dans cet ordre :
 - `[ASSUMPTION]` FR-42 : les tables en mode test n'apparaissent pas dans le lobby.
 - `[ASSUMPTION]` FR-43 : les robots déclarent la belote au hasard.
 - `[ASSUMPTION]` FR-45 : page d'administration protégée par un secret, et compteur qui sépare robots et mode test des parties réelles.
-- `[OPEN]` §2.4 : une table où personne n'agit plus est annulée quand ses quatre sièges sont absents (décision de l'auteur, 2026-11-22). Reste à décider si cette règle fait partie du socle jamais coupé (§5), en comptant seulement les coups joués automatiquement d'affilée, ou si elle suit FR-21, coupe n°3. Responsable : l'auteur. À trancher avant l'inception de l'epic 3.
+- `[ASSUMPTION]` FR-47 : un siège est absent après 3 coups automatiques d'affilée (chrono ou déconnexion, coups forcés exclus). À confirmer à l'inception de l'epic 3.
 - `[OPEN]` §6 : seuils chiffrés après le lancement et contre-indicateurs. Responsable : l'auteur. À revoir après la mise en ligne.

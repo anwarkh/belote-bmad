@@ -1,6 +1,6 @@
 # Précisions de règles
 
-Ces précisions complètent le PRD sur des points qu'il ne tranche pas, et elles le remplacent quand la ligne le dit. L'auteur les a décidées le 2026-11-22, lors de l'inception de l'epic 2, le 2026-11-28, lors du build de l'entrée 2.2, puis le 2026-11-29, lors de la rétrospective de l'epic 2. Elles sont aussi contraignantes que les FR qu'elles précisent.
+Ces précisions complètent le PRD sur des points qu'il ne tranche pas, et elles le remplacent quand la ligne le dit. L'auteur les a décidées le 2026-11-22, lors de l'inception de l'epic 2, le 2026-11-28, lors du build de l'entrée 2.2, le 2026-11-29, lors de la rétrospective de l'epic 2, puis le 2026-12-04, avant l'inception de l'epic 3. Elles sont aussi contraignantes que les FR qu'elles précisent.
 
 | Règle | Précision |
 | --- | --- |
@@ -12,4 +12,4 @@ Ces précisions complètent le PRD sur des points qu'il ne tranche pas, et elles
 | FR-16 (égalité) | Tant que l'égalité au-delà de 1000 reste exacte, on joue une donne de plus. |
 | FR-19, FR-6 (jeu automatique aux enchères) | Le jeu automatique passe toujours pendant les enchères. Une donne où les quatre joueurs passent en automatique est redistribuée normalement. |
 | FR-20, FR-19 (passe forcée) | Pendant les enchères, quand la seule action légale d'un siège est de passer (après un capot), le serveur passe pour lui tout de suite, comme un coup forcé, sans attendre le chrono. |
-| CAP-6 (table que personne ne joue) | Une table où personne n'agit plus est annulée quand ses quatre sièges sont absents. Où ranger cette règle, dans le socle ou avec FR-21, reste une question ouverte de la spec. |
+| CAP-6, FR-47 (table que personne ne joue) | Une table où personne n'agit plus est annulée quand ses quatre sièges sont absents. La règle fait partie du socle jamais coupé (PRD §5) et arrive en epic 3 avec le chrono, sans dépendre de FR-21. Elle compte les coups automatiques d'affilée de chaque siège (AD-14). FR-27 ne couvre que les joueurs déconnectés. Le seuil reste une hypothèse de la spec. |

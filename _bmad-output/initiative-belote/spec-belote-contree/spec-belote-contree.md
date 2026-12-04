@@ -71,7 +71,7 @@ Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous 
 - **Exigences non fonctionnelles :** NFR-1 à NFR-12 du PRD s'appliquent, notamment : p95 inférieur à 500 ms, 10 tables ou 40 joueurs, interface utilisable dès 360 px, français uniquement, moteur couvert par des tests automatisés.
 - **Hébergement et infrastructure :** l'hébergement coûte au plus 10 €/mois et l'hébergeur doit pouvoir changer sans réécrire le code. Tout tourne dans Docker. Il n'y a ni CI/CD automatique ni infrastructure as code.
 - **Données :** aucune donnée personnelle durable côté serveur. Le pseudo et la session n'existent sur le serveur que pendant la vie d'une table (NFR-11).
-- **Retard :** il se traite par le plan de coupe ordonné du PRD (§5). Le socle n'est jamais coupé : moteur, chrono et jeu automatique, pause et retour du joueur, annulation d'une table vide, outils de test.
+- **Retard :** il se traite par le plan de coupe ordonné du PRD (§5). Le socle n'est jamais coupé : moteur, chrono et jeu automatique, pause et retour du joueur, annulation d'une table vide ou que personne ne joue (CAP-6), outils de test.
 
 ## Non-goals
 
@@ -97,9 +97,9 @@ Les FR et NFR cités renvoient au PRD. Les AD renvoient à l'architecture. Tous 
   - après un redémarrage, le chrono repart à 15 s ;
   - un pli complet reste visible 1,5 s, et le décompte d'une donne 5 s ;
   - seul un dépassement du chrono compte pour l'inactivité (architecture, Q-3).
+- Table que personne ne joue (CAP-6) : un siège compte comme absent après 3 coups automatiques d'affilée, dus au chrono ou à une déconnexion. Les coups forcés ne comptent pas, et un coup joué par le joueur remet son compteur à zéro. À confirmer à l'inception de l'epic 3.
 
 ## Open Questions
 
 - **Hébergeur et domaine :** quelle offre tient dans les 10 €/mois, nom de domaine compris, avec au moins 2 Go de RAM ? Question Q-1 de l'architecture, à régler avant la story de déploiement.
-- **Table que personne ne joue :** l'annulation quand les quatre sièges sont absents (CAP-6) fait-elle partie du socle jamais coupé, en comptant seulement les coups automatiques d'affilée (AD-14) ? Ou suit-elle FR-21, coupe n°3 du PRD §5 ? Discussion reportée par l'auteur, à trancher avant l'inception de l'epic 3.
 - **Après le lancement :** quels seuils chiffrés retenir, et quels contre-indicateurs, par exemple la part de coups joués automatiquement ? Question `[OPEN]` du PRD, à revoir après la mise en ligne.
