@@ -87,6 +87,8 @@ export type Game = {
   phase: Phase;
   dealer: Seat;
   toAct: Seat[];
+  /** Remaining turn time of each seat in `toAct`, in ms, when the view was sent (AD-5). Absent if `toAct` is empty. */
+  turnRemainingMs?: Partial<Record<Seat, number>>;
   bids: BidInfo[];
   doubler?: Seat;
   contract?: ContractInfo;
@@ -276,6 +278,17 @@ function recent(value: unknown): Recent {
   });
 }
 
+function turnRemaining(value: unknown): Partial<Record<Seat, number>> {
+  const data = record(value);
+  const remaining: Partial<Record<Seat, number>> = {};
+  for (const [key, ms] of Object.entries(data)) {
+    const time = int(ms);
+    if (time < 0) fail();
+    remaining[seat(key)] = time;
+  }
+  return remaining;
+}
+
 function game(value: unknown): Game {
   const data = record(value);
   return compact({
@@ -283,6 +296,7 @@ function game(value: unknown): Game {
     phase: oneOf(PHASES, data.phase),
     dealer: seat(data.dealer),
     toAct: list(data.toAct, seat),
+    turnRemainingMs: optional(data.turnRemainingMs, turnRemaining),
     bids: list(data.bids, (v) => {
       const bid = record(v);
       return { seat: seat(bid.seat), value: int(bid.value), trump: suit(bid.trump) };

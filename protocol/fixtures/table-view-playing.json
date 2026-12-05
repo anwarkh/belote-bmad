@@ -14,6 +14,7 @@
     "phase": "PLAYING",
     "dealer": "E",
     "toAct": ["S"],
+    "turnRemainingMs": { "S": 15000 },
     "bids": [{ "seat": "N", "value": 90, "trump": "H" }],
     "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
     "currentTrick": {

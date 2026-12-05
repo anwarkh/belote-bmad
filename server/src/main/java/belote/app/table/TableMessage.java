@@ -2,6 +2,7 @@ package belote.app.table;
 
 import java.util.Objects;
 
+import belote.app.TimerToken;
 import belote.domain.Action;
 import belote.domain.Seat;
 
@@ -63,6 +64,35 @@ public sealed interface TableMessage {
             if (action.seat() != seat || action instanceof Action.AutoPlay) {
                 throw new IllegalArgumentException("a player action of the commanding seat");
             }
+        }
+    }
+
+    /** The kinds of timer the table tells itself (AD-5). */
+    enum Timer {
+        /** A seat's 15 s turn chrono ({@link belote.app.Timing#TURN_MS}). */
+        TURN,
+        /** The immediate move of a seat with a single legal action (FR-20). */
+        FORCED
+    }
+
+    /**
+     * {@code seat}'s turn chrono ran out. Ignored unless {@code timer} is current: the table changed since it was
+     * armed. Told by the {@link belote.app.Scheduler}.
+     */
+    record TurnTimeout(Seat seat, TimerToken<Timer> timer) implements TableMessage {
+        public TurnTimeout {
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(timer, "timer");
+        }
+    }
+
+    /**
+     * The table tells itself to auto-play the seat {@link belote.domain.Engine#forcedSeat} names, as its own change
+     * (AD-14). Ignored unless {@code timer} is current: a human command that came first made it stale.
+     */
+    record ForcedPlay(TimerToken<Timer> timer) implements TableMessage {
+        public ForcedPlay {
+            Objects.requireNonNull(timer, "timer");
         }
     }
 }

@@ -1,6 +1,9 @@
 package belote.app.table;
 
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -10,9 +13,12 @@ import belote.domain.Seat;
 /**
  * What one connection sees of a table (AD-6, AD-13): a seat's view, with that seat's {@link PlayerView} once the
  * game has started, or the watcher view of a session holding no seat, with neither {@code seat} nor {@code game}.
+ *
+ * @param turnRemainingMs the remaining turn time of each seat in {@code toAct}, in milliseconds, as of when the view
+ *                        was built (AD-5): never a date, never negative. Empty without a game or a seat to act.
  */
 public record TableView(String tableId, long version, Optional<Seat> seat, List<SeatSummary> seats,
-        Optional<PlayerView> game) {
+        Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs) {
 
     /** Public summary of one seat: who holds it, if anyone, and whether they are ready. */
     public record SeatSummary(Seat seat, Optional<String> pseudo, boolean ready) {
@@ -27,8 +33,18 @@ public record TableView(String tableId, long version, Optional<Seat> seat, List<
         Objects.requireNonNull(seat, "seat");
         seats = List.copyOf(seats);
         Objects.requireNonNull(game, "game");
+        Objects.requireNonNull(turnRemainingMs, "turnRemainingMs");
+        Map<Seat, Long> remaining = new EnumMap<>(Seat.class);
+        remaining.putAll(turnRemainingMs);
+        turnRemainingMs = Collections.unmodifiableMap(remaining);
         if (seat.isEmpty() && game.isPresent()) {
             throw new IllegalArgumentException("a watcher view holds no game (AD-6)");
+        }
+        if (game.isEmpty() && !turnRemainingMs.isEmpty()) {
+            throw new IllegalArgumentException("turn times come with a game view");
+        }
+        if (turnRemainingMs.values().stream().anyMatch(ms -> ms < 0)) {
+            throw new IllegalArgumentException("a negative remaining time");
         }
         game.ifPresent(view -> {
             if (view.seat() != seat.get()) {

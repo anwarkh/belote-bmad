@@ -1,7 +1,9 @@
 package belote.adapters.ws.protocol;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -50,10 +52,14 @@ public final class TableViews {
     public record SeatInfo(Seat seat, String pseudo, boolean ready) {
     }
 
+    /**
+     * One seat's game. {@code turnRemainingMs} holds the remaining turn time of each seat in {@code toAct}, keyed by
+     * seat, in milliseconds as of when the view was sent (AD-5); it is absent when {@code toAct} is empty.
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Game(List<String> hand, Phase phase, Seat dealer, List<Seat> toAct, List<BidInfo> bids,
-            Seat doubler, ContractInfo contract, TrickInfo currentTrick, RecentInfo recent, Score score,
-            List<LegalAction> legalActions) {
+    public record Game(List<String> hand, Phase phase, Seat dealer, List<Seat> toAct,
+            Map<Seat, Long> turnRemainingMs, List<BidInfo> bids, Seat doubler, ContractInfo contract,
+            TrickInfo currentTrick, RecentInfo recent, Score score, List<LegalAction> legalActions) {
     }
 
     public record BidInfo(Seat seat, int value, Suit trump) {
@@ -116,10 +122,17 @@ public final class TableViews {
                 .map(s -> new SeatInfo(seat(s.seat()), s.pseudo().orElse(null), s.ready()))
                 .toList();
         return new Messages.TableView(view.tableId(), view.version(), view.seat().map(TableViews::seat).orElse(null),
-                seats, view.game().map(TableViews::game).orElse(null));
+                seats, view.game().map(game -> game(game, view.turnRemainingMs())).orElse(null));
     }
 
-    static Game game(PlayerView view) {
+    static Game game(PlayerView view, Map<belote.domain.Seat, Long> turnRemainingMs) {
+        Map<Seat, Long> remaining = null;
+        if (!turnRemainingMs.isEmpty()) {
+            remaining = new EnumMap<>(Seat.class);
+            for (Map.Entry<belote.domain.Seat, Long> entry : turnRemainingMs.entrySet()) {
+                remaining.put(seat(entry.getKey()), entry.getValue());
+            }
+        }
         List<LegalAction> legal = new ArrayList<>();
         for (Action action : view.legalActions()) {
             action(action).ifPresent(legal::add);
@@ -129,6 +142,7 @@ public final class TableViews {
                 Phase.valueOf(view.phase().name()),
                 seat(view.dealer()),
                 view.toAct().stream().map(TableViews::seat).toList(),
+                remaining,
                 view.bids().stream().map(TableViews::bid).toList(),
                 view.doubler().map(TableViews::seat).orElse(null),
                 view.contract().map(TableViews::contract).orElse(null),

@@ -55,6 +55,7 @@ class FixturesRoundTripTest {
             Map.entry("table-view-bidding.json", TableView.class),
             Map.entry("table-view-playing.json", TableView.class),
             Map.entry("table-view-deal-over.json", TableView.class),
+            Map.entry("table-view-auto-played.json", TableView.class),
             Map.entry("rejected-unknown-table.json", Rejected.class),
             Map.entry("rejected-seat-taken.json", Rejected.class),
             Map.entry("rejected-already-seated.json", Rejected.class),
@@ -120,5 +121,33 @@ class FixturesRoundTripTest {
         if (view.has("game")) {
             assertThat(view.get("game").get("hand").size()).isLessThanOrEqualTo(8);
         }
+    }
+
+    /**
+     * AD-5: a seat's game carries remaining turn times only, for exactly the seats in {@code toAct}, and none when
+     * {@code toAct} is empty. One fixture shows an auto-played last move.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fixtures")
+    void turnTimesCoverExactlyTheSeatsToAct(Path fixture) throws IOException {
+        JsonNode view = MAPPER.readTree(Files.readString(fixture));
+        if (!view.has("game")) {
+            return;
+        }
+        JsonNode game = view.get("game");
+        List<String> toAct = game.get("toAct").valueStream().map(JsonNode::asString).sorted().toList();
+        if (toAct.isEmpty()) {
+            assertThat(game.has("turnRemainingMs")).isFalse();
+            return;
+        }
+        JsonNode remaining = game.get("turnRemainingMs");
+        assertThat(remaining.propertyNames().stream().sorted().toList()).isEqualTo(toAct);
+        remaining.values().forEach(ms -> assertThat(ms.isIntegralNumber() && ms.asLong() >= 0).isTrue());
+    }
+
+    @Test
+    void oneFixtureShowsAnAutoPlayedMove() throws IOException {
+        JsonNode view = MAPPER.readTree(Files.readString(fixturesDir().resolve("table-view-auto-played.json")));
+        assertThat(view.get("game").get("recent").get("lastMove").get("auto").asBoolean()).isTrue();
     }
 }

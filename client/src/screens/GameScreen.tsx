@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { connection } from '../connection';
 import {
   actionText,
@@ -27,6 +27,34 @@ function sortHand(hand: string[]): string[] {
   );
 }
 
+/** How often the countdowns are redrawn. Display only: the server alone owns the time (AD-5). */
+const COUNTDOWN_TICK_MS = 250;
+
+/**
+ * Each acting seat's remaining turn time, in whole seconds, counted down from the moment `view` was received. The
+ * view carries remaining times only (`turnRemainingMs`), never a date.
+ */
+function useCountdown(view: TableView, game: Game): Partial<Record<Seat, number>> {
+  const [received, setReceived] = useState(() => ({ view, at: Date.now() }));
+  if (received.view !== view) {
+    setReceived({ view, at: Date.now() }); // a new view restarts the countdown from its own remaining times
+  }
+  const [now, setNow] = useState(() => Date.now());
+  const counting = game.turnRemainingMs !== undefined;
+  useEffect(() => {
+    if (!counting) return;
+    const timer = setInterval(() => setNow(Date.now()), COUNTDOWN_TICK_MS);
+    return () => clearInterval(timer);
+  }, [counting]);
+
+  const elapsed = Math.max(0, now - received.at);
+  const seconds: Partial<Record<Seat, number>> = {};
+  for (const [seat, ms] of Object.entries(game.turnRemainingMs ?? {}) as [Seat, number][]) {
+    seconds[seat] = Math.ceil(Math.max(0, ms - elapsed) / 1000);
+  }
+  return seconds;
+}
+
 type GameScreenProps = {
   view: TableView;
   seat: Seat;
@@ -45,6 +73,7 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
   const top = NEXT[right];
   const left = NEXT[top];
   const myTurn = game.legalActions.length > 0;
+  const countdown = useCountdown(view, game);
 
   function send(action: LegalAction) {
     onAction();
@@ -91,13 +120,41 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
       </header>
 
       <div className="board">
-        <SeatSpot className="spot-top" name={pseudo(top)} seat={top} game={game} trick={shownTrick} />
-        <SeatSpot className="spot-left" name={pseudo(left)} seat={left} game={game} trick={shownTrick} />
+        <SeatSpot
+          className="spot-top"
+          name={pseudo(top)}
+          seat={top}
+          game={game}
+          trick={shownTrick}
+          seconds={countdown[top]}
+        />
+        <SeatSpot
+          className="spot-left"
+          name={pseudo(left)}
+          seat={left}
+          game={game}
+          trick={shownTrick}
+          seconds={countdown[left]}
+        />
         <div className="spot-center">
           {trickIsLast ? 'dernier pli' : game.phase === 'BIDDING' ? <Bids game={game} /> : null}
         </div>
-        <SeatSpot className="spot-right" name={pseudo(right)} seat={right} game={game} trick={shownTrick} />
-        <SeatSpot className="spot-bottom" name={`${pseudo(seat)} (vous)`} seat={seat} game={game} trick={shownTrick} />
+        <SeatSpot
+          className="spot-right"
+          name={pseudo(right)}
+          seat={right}
+          game={game}
+          trick={shownTrick}
+          seconds={countdown[right]}
+        />
+        <SeatSpot
+          className="spot-bottom"
+          name={`${pseudo(seat)} (vous)`}
+          seat={seat}
+          game={game}
+          trick={shownTrick}
+          seconds={countdown[seat]}
+        />
       </div>
 
       <p className="turn" role="status">
@@ -108,8 +165,12 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
               ? 'À vous de parler'
               : 'À vous de jouer'
             : `À ${game.toAct.map(pseudo).join(', ')} de ${game.phase === 'BIDDING' ? 'parler' : 'jouer'}`}
-        {game.recent.lastMove && game.phase !== 'DEAL_OVER' && (
-          <span className="last-move"> — {actionText(game.recent.lastMove.seat, game.recent.lastMove.action)}</span>
+        {game.recent.lastMove && (
+          <span className="last-move">
+            {' '}
+            — {actionText(game.recent.lastMove.seat, game.recent.lastMove.action)}
+            {game.recent.lastMove.auto && <span className="auto-move"> (auto)</span>}
+          </span>
         )}
       </p>
       {error}
@@ -141,9 +202,17 @@ function Trump({ suit }: { suit: Suit }) {
   );
 }
 
-type SeatSpotProps = { className: string; name: string; seat: Seat; game: Game; trick: TrickInfo | undefined };
+type SeatSpotProps = {
+  className: string;
+  name: string;
+  seat: Seat;
+  game: Game;
+  trick: TrickInfo | undefined;
+  /** Remaining turn time in whole seconds, for a seat to act. */
+  seconds: number | undefined;
+};
 
-function SeatSpot({ className, name, seat, game, trick }: SeatSpotProps) {
+function SeatSpot({ className, name, seat, game, trick, seconds }: SeatSpotProps) {
   const card = trick?.plays.find((play) => play.seat === seat)?.card;
   const toAct = game.toAct.includes(seat);
   return (
@@ -152,6 +221,11 @@ function SeatSpot({ className, name, seat, game, trick }: SeatSpotProps) {
         {name}
         {game.dealer === seat && <span className="badge"> donneur</span>}
       </span>
+      {toAct && seconds !== undefined && (
+        <span className={`spot-timer${seconds <= 5 ? ' spot-timer-low' : ''}`} role="timer" aria-label={seconds <= 1 ? `${seconds} seconde restante` : `${seconds} secondes restantes`}>
+          {seconds} s
+        </span>
+      )}
       <span className="spot-card">{card ? <Card card={card} /> : <span className="card card-empty" />}</span>
     </div>
   );

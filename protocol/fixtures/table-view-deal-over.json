@@ -26,7 +26,7 @@
           { "seat": "W", "card": "8C" }
         ]
       },
-      "lastMove": { "seat": "W", "action": { "kind": "playCard", "card": "8C" }, "auto": false },
+      "lastMove": { "seat": "W", "action": { "kind": "playCard", "card": "8C" }, "auto": true },
       "dealResult": {
         "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
         "made": true,

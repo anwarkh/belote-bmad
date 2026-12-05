@@ -62,7 +62,7 @@ public class AppConfig {
 
     /**
      * Started on creation. Stopped and drained by the {@link ShutdownSequence}, not by bean destruction, as are the
-     * table actors it creates.
+     * table actors it creates. It hands the clock and the scheduler on to each table, for its turn timers (AD-5).
      */
     @Bean
     public LobbyActor lobbyActor(Clock clock, Scheduler scheduler, LongSupplier gameSeeds) {

@@ -25,6 +25,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'table-view-bidding.json': 'tableView',
   'table-view-playing.json': 'tableView',
   'table-view-deal-over.json': 'tableView',
+  'table-view-auto-played.json': 'tableView',
   'rejected-unknown-table.json': 'rejected',
   'rejected-seat-taken.json': 'rejected',
   'rejected-already-seated.json': 'rejected',
@@ -110,6 +111,32 @@ describe('table views (AD-6)', () => {
     const playing = JSON.parse(views.find(({ name }) => name === 'table-view-playing.json')!.raw);
     expect(parseServerMessage(JSON.stringify({ ...playing, seat: undefined }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...playing, game: { ...playing.game, hand: ['ZZ'] } }))).toBeNull();
+  });
+});
+
+describe('turn times (AD-5)', () => {
+  const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), 'utf8');
+  const gameOf = (name: string) => {
+    const view = parseServerMessage(read(name));
+    if (view?.type !== 'tableView' || view.game === undefined) throw new Error('not a seat view');
+    return view.game;
+  };
+
+  it('carries the remaining time of each seat to act, and none after the deal', () => {
+    expect(gameOf('table-view-bidding.json').turnRemainingMs).toEqual({ S: 12400 });
+    expect(gameOf('table-view-playing.json').turnRemainingMs).toEqual({ S: 15000 });
+    expect(gameOf('table-view-deal-over.json').turnRemainingMs).toBeUndefined();
+  });
+
+  it('marks an auto-played last move', () => {
+    expect(gameOf('table-view-auto-played.json').recent.lastMove?.auto).toBe(true);
+  });
+
+  it('rejects an unknown seat or a negative or fractional time', () => {
+    const bidding = JSON.parse(read('table-view-bidding.json'));
+    for (const turnRemainingMs of [{ X: 1000 }, { S: -1 }, { S: 1.5 }, [1000]]) {
+      expect(parseServerMessage(JSON.stringify({ ...bidding, game: { ...bidding.game, turnRemainingMs } }))).toBeNull();
+    }
   });
 });
 

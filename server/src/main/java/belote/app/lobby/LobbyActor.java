@@ -116,7 +116,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             return;
         }
         String tableId = tableIds.get();
-        TableActor table = new TableActor(tableId, seeds);
+        TableActor table = new TableActor(tableId, seeds, clock, scheduler);
         table.start();
         tables = tables.with(table); // published before the reply, so the creator can open it at once
         log.atInfo().addKeyValue("tableId", tableId).addKeyValue("tables", tables.size()).log("table created");

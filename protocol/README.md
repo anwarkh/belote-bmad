@@ -57,6 +57,7 @@ Les identifiants du protocole sont en anglais.
 | `table-view-bidding.json` | serveur → client | `tableView` d'un siège pendant les enchères |
 | `table-view-playing.json` | serveur → client | `tableView` d'un siège pendant le jeu de la carte |
 | `table-view-deal-over.json` | serveur → client | `tableView` d'un siège après le 8ᵉ pli : `phase: "DEAL_OVER"`, `recent.dealResult` et `score` |
+| `table-view-auto-played.json` | serveur → client | `tableView` juste après un coup joué par la table : `recent.lastMove.auto: true` (entrée 2) |
 | `rejected-<code>.json` | serveur → client | `{ type: "rejected", cmdId, code }`, un fichier par code ci-dessous |
 
 - **Commandes :** toute commande de table porte `cmdId` (choisi par le client) ; les commandes d'un siège portent aussi
@@ -66,11 +67,13 @@ Les identifiants du protocole sont en anglais.
   au plus une table. La session assise à un siège reçoit la vue de ce siège sur chacune de ses connexions ; les autres
   reçoivent la vue sans siège. Après chaque changement, chaque connexion reçoit une vue complète de `version`
   supérieure ; le client ne remplace sa vue que si la `version` est strictement supérieure (AD-6).
-- **`game` :** `{ hand, phase, dealer, toAct, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
+- **`game` :** `{ hand, phase, dealer, toAct, turnRemainingMs?, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
   - `hand` : la main du siège seulement, en codes carte (`JH`). Aucune autre main, ni graine, ni état de l'aléa.
   - `phase` : `BIDDING | PLAYING | DEAL_OVER | GAME_OVER` ; `trump` : `S | H | D | C`.
   - `bids` : `[{ seat, value, trump }]` ; `contract` : `{ taker, value, trump, level: SIMPLE | DOUBLED | REDOUBLED }`.
   - `currentTrick` et `recent.lastTrick` : `{ leader, plays: [{ seat, card }] }`.
+  - `turnRemainingMs` : `{ [seat]: ms }`, le temps restant du chrono de chaque siège de `toAct`, en millisecondes
+    entières, au moment où la vue est construite. Absent quand `toAct` est vide (`DEAL_OVER`, `GAME_OVER`).
   - `recent` : `{ lastTrick?, lastMove?: { seat, action, auto }, belote?: { seat, declaration }, dealResult? }`.
   - `dealResult` : `{ contract, made, line, ns, ew }`, où `ns`/`ew` valent `{ cardPoints, rounded, belote, points }`.
   - `legalActions` et `lastMove.action` : `{ kind: "bid", value, trump } | { kind: "pass" } | { kind: "playCard", card }`.
@@ -83,5 +86,20 @@ Les identifiants du protocole sont en anglais.
   - `NOT_YOUR_SEAT` : le siège n'est pas lié à la session ;
   - `GAME_STARTED` : Prêt alors que la partie a commencé ;
   - `NO_GAME` : action de jeu avant le début de la partie ;
-  - `WRONG_PHASE` : action hors de sa phase, dont toute action après le 8ᵉ pli (la donne suivante vient avec l'entrée 2) ;
+  - `WRONG_PHASE` : action hors de sa phase, dont toute action après le 8ᵉ pli (la donne suivante vient avec l'entrée 3) ;
   - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`.
+
+## Chrono et jeu automatique (epic 3, entrée 2)
+
+- **Chrono :** chaque siège de `toAct` a son propre chrono de 15 s (`TURN_MS`), y compris les deux sièges de l'équipe
+  contrée après un contre. Un siège qui entre dans `toAct`, ou qui vient de jouer et y reste (il remporte le pli),
+  repart pour 15 s. Un siège qui reste dans `toAct` pendant que son partenaire parle garde son échéance.
+- **Temps restants :** le serveur seul tient le temps (AD-5). La vue ne porte que `turnRemainingMs`, jamais une date ;
+  le client décompte à partir de la réception de la vue et ne s'en sert que pour l'affichage.
+- **Dépassement :** à l'échéance, la table joue pour le siège : un passe pendant les enchères, une carte légale sans
+  annonce pendant le jeu. La vue suivante porte `recent.lastMove.auto: true`.
+- **Coup forcé :** un siège qui n'a qu'une action légale est joué aussitôt, sans attendre son chrono : la seule carte
+  jouable, ou le passe après un capot. Ce n'est pas le cas d'un roi ou d'une dame d'atout seul jouable quand la belote
+  ou la rebelote peut être annoncée avec : le joueur garde son chrono. Chaque coup automatique est un changement à part
+  entière, avec sa `version` et sa vue.
+- **Après le 8ᵉ pli :** aucun chrono ; la donne suivante vient avec l'entrée 3.
