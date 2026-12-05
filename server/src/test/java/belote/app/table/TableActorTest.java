@@ -74,7 +74,7 @@ class TableActorTest {
         other.nextView();
         sitter.nextView();
 
-        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, "conn-1", sitter));
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, sitter));
 
         TableView seen = other.nextView();
         assertThat(seen.version()).isEqualTo(1);
@@ -92,13 +92,13 @@ class TableActorTest {
         Recorder second = watch("conn-2", "token-2");
         first.nextView();
         second.nextView();
-        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, "conn-1", first));
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, first));
         first.nextView();
         second.nextView();
 
-        table.tell(takeSeat("c-2", "token-2", "Dominique", Seat.S, "conn-2", second));
+        table.tell(takeSeat("c-2", "token-2", "Dominique", Seat.S, second));
         assertThat(second.nextRejected()).isEqualTo("c-2:SEAT_TAKEN");
-        table.tell(takeSeat("c-3", "token-1", "Camille", Seat.N, "conn-1", first));
+        table.tell(takeSeat("c-3", "token-1", "Camille", Seat.N, first));
         assertThat(first.nextRejected()).isEqualTo("c-3:ALREADY_SEATED");
 
         assertThat(refusals).hasValue(2);
@@ -109,7 +109,7 @@ class TableActorTest {
     void readyAndPlayFromAnUnboundSeatAreRefused() throws Exception {
         Recorder sitter = watch("conn-1", "token-1");
         sitter.nextView();
-        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, "conn-1", sitter));
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, sitter));
         sitter.nextView();
 
         table.tell(new SetReady("c-2", "token-1", Seat.N, sitter));
@@ -216,7 +216,7 @@ class TableActorTest {
         sitter.nextView();
 
         table.tell(new Unwatch("conn-0"));
-        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, "conn-1", sitter));
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, sitter));
 
         assertThat(sitter.nextView().version()).isEqualTo(1);
         assertNothingMore(gone);
@@ -226,7 +226,7 @@ class TableActorTest {
     void aReloadOfASeatedSessionGetsItsSeatView() throws Exception {
         Recorder first = watch("conn-1", "token-1");
         first.nextView();
-        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.E, "conn-1", first));
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.E, first));
         first.nextView();
 
         Recorder second = watch("conn-2", "token-1");
@@ -245,8 +245,8 @@ class TableActorTest {
         return recorder;
     }
 
-    private TakeSeat takeSeat(String cmdId, String token, String pseudo, Seat seat, String connId, Recorder sink) {
-        return new TakeSeat(cmdId, token, pseudo, seat, connId, sink, refusals::incrementAndGet);
+    private TakeSeat takeSeat(String cmdId, String token, String pseudo, Seat seat, Recorder sink) {
+        return new TakeSeat(cmdId, token, pseudo, seat, sink, refusals::incrementAndGet);
     }
 
     /** Four sessions watching and seated at their seat, every view consumed. */
@@ -256,7 +256,7 @@ class TableActorTest {
             Recorder recorder = watch("conn-" + seat, token(seat));
             recorder.nextView();
             seats.put(seat, recorder);
-            table.tell(takeSeat("seat-" + seat, token(seat), "P" + seat, seat, "conn-" + seat, recorder));
+            table.tell(takeSeat("seat-" + seat, token(seat), "P" + seat, seat, recorder));
             nextViews(seats);
         }
         return seats;

@@ -23,7 +23,7 @@ context:
 
 **Problem:** The engine (epic 2) and the connection layer (epic 1) exist, but nothing connects them. There are no tables, no table protocol and no game screen. The client also still invents a provisional pseudo `invité-xxxx`.
 
-**Approach:** Build the thinnest real path. A pseudo screen comes first. The lobby creates a `TableActor` and publishes an immutable registry, and the adapter uses it to route table commands. Each client sees one `tableView` per seat, built from `Engine.viewFor`. Four tabs then play one deal, from seating and Prêt through bidding and the 8 tricks to the deal score.
+**Approach:** Build the thinnest real path. A pseudo screen comes first. The lobby creates a `TableActor` and publishes an immutable registry, and the adapter uses it to route table commands. Each client sees one `tableView` per seat, built from `Engine.viewFor`. Four players, each in an isolated browser context, then play one deal, from seating and Prêt through bidding and the 8 tricks to the deal score.
 
 ## Boundaries & Constraints
 
@@ -92,7 +92,7 @@ context:
 - [x] `client/src/App.tsx` + `client/src/screens/*` -- screens for pseudo, home (« Créer une table »), table (link to copy, 4 seats, Prêt), and game (hand, buttons from `legalActions`, bids, current trick, contract, deal score). Mobile-first CSS.
 
 **Acceptance Criteria:**
-- Given `docker compose -f deploy/compose.yaml up --build`, when four tabs enter four pseudos, join through the link, sit, get ready and play, then all four reach the same deal score.
+- Given `docker compose -f deploy/compose.yaml up --build`, when four isolated browser contexts (private windows, profiles or distinct browsers; tabs of one profile share a session, AD-7) enter four pseudos, join through the link, sit, get ready and play, then all four reach the same deal score.
 - Given a 360 px wide viewport, when the game screen shows 8 cards and the bid buttons, then nothing overflows horizontally and every button can be tapped.
 - Given a seat's view in any fixture or test, when it is inspected, then it holds only that seat's hand and no seed.
 
@@ -121,6 +121,9 @@ context:
 - **Four tabs:** tabs of one browser profile share `localStorage`, hence one session (AD-7, AD-13 multi-tab). Four
   pseudos need four isolated contexts (private windows, profiles or browsers). Verified with four isolated headless
   Chrome contexts against the real server, one at 360 px: the same deal score on all four, no horizontal overflow.
+- **After review (decided by the human):** the acceptance criterion now says four isolated browser contexts instead
+  of four tabs. `TableActor.onTakeSeat` no longer registers a watcher (`putIfAbsent` removed): the adapter's own
+  `Watch` is the only registration, so `connId` left `TakeSeat` (lobby and table messages).
 
 ## Plan Change Log
 
@@ -153,4 +156,4 @@ The engine offers a trump king or queen twice, with and without a declaration. T
 - `docker compose -f deploy/compose.yaml up --build` -- expected: image builds (tests run inside it)
 
 **Manual checks:**
-- Four tabs on https://localhost play one deal to its score, one of them in a 360 px responsive view.
+- Four isolated browser contexts on https://localhost play one deal to its score, one of them in a 360 px responsive view.

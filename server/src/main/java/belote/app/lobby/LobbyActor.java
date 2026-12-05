@@ -142,7 +142,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         tableByToken.put(session.token, take.tableId());
         String token = session.token;
         String tableId = take.tableId();
-        table.tell(new TableMessage.TakeSeat(take.cmdId(), token, session.pseudo, take.seat(), take.connId(),
+        table.tell(new TableMessage.TakeSeat(take.cmdId(), token, session.pseudo, take.seat(),
                 take.sink(), () -> tell(new SeatReleased(token, tableId))));
     }
 

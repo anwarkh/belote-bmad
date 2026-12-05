@@ -179,7 +179,7 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
                 lobby.tables().find(take.tableId()).ifPresent(table -> connection.watchIfNotWatching(table,
                         new TableMessage.Watch(connection.id, token, sink)));
                 lobby.tell(new LobbyMessage.TakeSeat(take.cmdId(), token, take.tableId(),
-                        TableViews.seat(take.seat()), connection.id, sink));
+                        TableViews.seat(take.seat()), sink));
             }
             case SetReady ready -> withTable(connection, ready.cmdId(), ready.tableId(), table -> table.tell(
                     new TableMessage.SetReady(ready.cmdId(), token, TableViews.seat(ready.seat()), sink)));

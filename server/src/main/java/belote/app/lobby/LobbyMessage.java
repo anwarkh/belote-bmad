@@ -57,11 +57,11 @@ public sealed interface LobbyMessage {
     }
 
     /**
-     * Session {@code sessionToken} asks for {@code seat} at {@code tableId} through connection {@code connId}. Every
+     * Session {@code sessionToken} asks for {@code seat} at {@code tableId}. Every
      * arrival goes through the lobby (AD-8): it reserves the session for the table, then the table confirms or
      * refuses, and a refusal releases the reservation ({@link SeatReleased}). Refusals go to {@code sink}.
      */
-    record TakeSeat(String cmdId, String sessionToken, String tableId, Seat seat, String connId, TableViewSink sink)
+    record TakeSeat(String cmdId, String sessionToken, String tableId, Seat seat, TableViewSink sink)
             implements LobbyMessage {
 
         public TakeSeat {
@@ -69,7 +69,6 @@ public sealed interface LobbyMessage {
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(tableId, "tableId");
             Objects.requireNonNull(seat, "seat");
-            Objects.requireNonNull(connId, "connId");
             Objects.requireNonNull(sink, "sink");
         }
     }

@@ -21,6 +21,7 @@ import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
 import belote.app.lobby.LobbyMessage.TakeSeat;
 import belote.app.table.TableActor;
+import belote.app.table.TableMessage;
 import belote.app.table.TableView;
 import belote.app.table.TableViewSink;
 import belote.domain.Seat;
@@ -67,7 +68,7 @@ class LobbyActorTest {
         hello("conn-1", "Camille", null);
         Recorder sink = new Recorder();
 
-        lobby.tell(new TakeSeat("c-1", "token-1", "nope", Seat.S, "conn-1", sink));
+        lobby.tell(new TakeSeat("c-1", "token-1", "nope", Seat.S, sink));
 
         assertThat(sink.next()).isEqualTo("c-1:UNKNOWN_TABLE");
     }
@@ -77,17 +78,17 @@ class LobbyActorTest {
         hello("conn-1", "Camille", null);
         createTable("c-1", "token-1");
         createTable("c-2", "token-1");
-        Recorder sink = new Recorder();
+        Recorder sink = watch(new Recorder(), "conn-1", "token-1", "table-1");
 
-        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, "conn-1", sink));
+        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, sink));
         TableView view = (TableView) sink.next();
         assertThat(view.seat()).contains(Seat.S);
         assertThat(view.seats().get(Seat.S.ordinal()).pseudo()).contains("Camille");
 
         // One table per session (AD-8): another seat, here or at another table, is refused by the lobby.
-        lobby.tell(new TakeSeat("c-4", "token-1", "table-1", Seat.N, "conn-1", sink));
+        lobby.tell(new TakeSeat("c-4", "token-1", "table-1", Seat.N, sink));
         assertThat(sink.next()).isEqualTo("c-4:ALREADY_SEATED");
-        lobby.tell(new TakeSeat("c-5", "token-1", "table-2", Seat.N, "conn-1", sink));
+        lobby.tell(new TakeSeat("c-5", "token-1", "table-2", Seat.N, sink));
         assertThat(sink.next()).isEqualTo("c-5:ALREADY_SEATED");
     }
 
@@ -97,16 +98,17 @@ class LobbyActorTest {
         hello("conn-2", "Dominique", null);
         createTable("c-1", "token-1");
         createTable("c-2", "token-1");
-        Recorder first = new Recorder();
+        Recorder first = watch(new Recorder(), "conn-1", "token-1", "table-1");
         Recorder second = new Recorder();
-        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, "conn-1", first));
+        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, first));
         first.next();
 
-        lobby.tell(new TakeSeat("c-4", "token-2", "table-1", Seat.S, "conn-2", second));
+        lobby.tell(new TakeSeat("c-4", "token-2", "table-1", Seat.S, second));
         assertThat(second.next()).isEqualTo("c-4:SEAT_TAKEN");
 
         // The table tells the release to the lobby before it answers, so it is handled before the next command.
-        lobby.tell(new TakeSeat("c-5", "token-2", "table-2", Seat.N, "conn-2", second));
+        watch(second, "conn-2", "token-2", "table-2");
+        lobby.tell(new TakeSeat("c-5", "token-2", "table-2", Seat.N, second));
         Object outcome = second.next();
         assertThat(outcome).isInstanceOf(TableView.class);
         assertThat(((TableView) outcome).seat()).contains(Seat.N);
@@ -252,6 +254,16 @@ class LobbyActorTest {
         String reply = replies.poll(5, TimeUnit.SECONDS);
         assertThat(reply).as("lobby reply to %s", cmdId).isNotNull();
         return reply;
+    }
+
+    /**
+     * Makes {@code recorder} a watcher of {@code tableId}, as the adapter does before a seat (the table only seats),
+     * and consumes the watcher view it gets.
+     */
+    private Recorder watch(Recorder recorder, String connId, String token, String tableId) throws InterruptedException {
+        lobby.tables().find(tableId).orElseThrow().tell(new TableMessage.Watch(connId, token, recorder));
+        assertThat(((TableView) recorder.next()).seat()).isEmpty();
+        return recorder;
     }
 
     /** A table sink: views as {@link TableView}, refusals as {@code "cmdId:code"}. */

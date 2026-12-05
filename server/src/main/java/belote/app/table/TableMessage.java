@@ -26,17 +26,16 @@ public sealed interface TableMessage {
 
     /**
      * Sent by the lobby once it has reserved the session for this table (AD-8). The table confirms by seating the
-     * session, or refuses and runs {@code onRefused} so the lobby releases its reservation, before answering the sender. Once
-     * seated, the connection is a watcher if it was not one.
+     * session, or refuses and runs {@code onRefused} so the lobby releases its reservation, before answering the sender.
+     * The sitting connection is registered beforehand by its own {@link Watch}.
      */
-    record TakeSeat(String cmdId, String sessionToken, String pseudo, Seat seat, String connId, TableViewSink sink,
+    record TakeSeat(String cmdId, String sessionToken, String pseudo, Seat seat, TableViewSink sink,
             Runnable onRefused) implements TableMessage {
         public TakeSeat {
             Objects.requireNonNull(cmdId, "cmdId");
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(pseudo, "pseudo");
             Objects.requireNonNull(seat, "seat");
-            Objects.requireNonNull(connId, "connId");
             Objects.requireNonNull(sink, "sink");
             Objects.requireNonNull(onRefused, "onRefused");
         }

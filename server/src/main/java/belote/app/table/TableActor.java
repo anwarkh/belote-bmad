@@ -92,7 +92,6 @@ public final class TableActor extends Actor<TableMessage> {
             reject(take.sink(), take.cmdId(), refusal);
             return;
         }
-        watchers.putIfAbsent(take.connId(), new Watcher(take.sessionToken(), take.sink()));
         change(state.withSeat(take.seat(), SeatState.bound(take.sessionToken(), take.pseudo())));
     }
 
