@@ -1,0 +1,44 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 15,
+  "seat": "S",
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "pseudo": "Lou", "ready": true },
+    { "seat": "S", "pseudo": "Dominique", "ready": true },
+    { "seat": "W", "pseudo": "Sacha", "ready": true }
+  ],
+  "game": {
+    "hand": ["7H", "9H", "AH", "8D", "TD", "JC", "QC"],
+    "phase": "PLAYING",
+    "dealer": "E",
+    "toAct": ["S"],
+    "bids": [{ "seat": "N", "value": 90, "trump": "H" }],
+    "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
+    "currentTrick": {
+      "leader": "N",
+      "plays": [
+        { "seat": "N", "card": "KD" },
+        { "seat": "W", "card": "AD" }
+      ]
+    },
+    "recent": {
+      "lastTrick": {
+        "leader": "N",
+        "plays": [
+          { "seat": "N", "card": "AS" },
+          { "seat": "W", "card": "7S" },
+          { "seat": "S", "card": "8S" },
+          { "seat": "E", "card": "TS" }
+        ]
+      },
+      "lastMove": { "seat": "W", "action": { "kind": "playCard", "card": "AD" }, "auto": false }
+    },
+    "score": { "ns": 0, "ew": 0 },
+    "legalActions": [
+      { "kind": "playCard", "card": "8D" },
+      { "kind": "playCard", "card": "TD" }
+    ]
+  }
+}

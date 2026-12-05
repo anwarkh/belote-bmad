@@ -6,12 +6,13 @@ import {
   DISCONNECT_MS,
   HEARTBEAT_MS,
   PSEUDO_KEY,
-  provisionalPseudo,
   TOKEN_KEY,
   type Connection,
+  type ConnectionEvent,
   type SocketLike,
 } from './connection';
-import { createStore, type Store } from './store';
+import type { TableView } from './protocol';
+import { createStore, type Store, type Versioned } from './store';
 
 // The fixtures are the source of truth (AD-6): they are read from disk, never copied.
 const FIXTURES_DIR = resolve(process.env.FIXTURES_DIR ?? join(import.meta.dirname, '../../protocol/fixtures'));
@@ -20,6 +21,10 @@ const WELCOME = fixture('welcome.json');
 const PING = fixture('ping.json');
 const PSEUDO_TAKEN = fixture('rejected-pseudo-taken.json');
 const FIXTURE_TOKEN: string = JSON.parse(WELCOME).sessionToken;
+const TABLE_CREATED = fixture('table-created.json');
+const SEAT_TAKEN = fixture('rejected-seat-taken.json');
+const WATCHER_VIEW = fixture('table-view-watcher.json');
+const BIDDING_VIEW = fixture('table-view-bidding.json');
 
 class FakeSocket implements SocketLike {
   sent: unknown[] = [];
@@ -61,7 +66,8 @@ class MemoryStorage {
 
 let sockets: FakeSocket[];
 let storage: MemoryStorage;
-let store: Store;
+let store: Store<Versioned, TableView>;
+let cmdCounter: number;
 let connection: Connection;
 
 const last = (): FakeSocket => sockets[sockets.length - 1];
@@ -78,7 +84,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   sockets = [];
   storage = new MemoryStorage();
-  store = createStore();
+  store = createStore<Versioned, TableView>();
+  cmdCounter = 0;
   connection = createConnection({
     store,
     openSocket: () => {
@@ -93,7 +100,7 @@ beforeEach(() => {
       setInterval: (callback, ms) => setInterval(callback, ms),
       clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
     },
-    randomPseudo: () => 'invité-ab12',
+    newCmdId: () => `cmd-${++cmdCounter}`,
   });
 });
 
@@ -103,23 +110,29 @@ afterEach(() => {
 });
 
 describe('first visit', () => {
-  it('sends hello with a provisional pseudo and no token, then stores both on welcome', () => {
+  it('without a stored pseudo: needsPseudo and no socket', () => {
     connection.start();
+    expect(status()).toBe('needsPseudo');
+    expect(sockets).toHaveLength(0);
+
+    connection.start('   ');
+    expect(status()).toBe('needsPseudo');
+    expect(sockets).toHaveLength(0);
+  });
+
+  it('sends hello with the typed pseudo and no token, then stores both on welcome', () => {
+    connection.start('  Camille ');
     expect(status()).toBe('connecting');
     last().open();
 
-    expect(last().sent).toEqual([{ type: 'hello', pseudo: 'invité-ab12', watchSeats: [] }]);
+    expect(last().sent).toEqual([{ type: 'hello', pseudo: 'Camille', watchSeats: [] }]);
     expect(storage.items.size).toBe(0);
 
     last().receive(WELCOME);
 
     expect(status()).toBe('connected');
     expect(storage.getItem(TOKEN_KEY)).toBe(FIXTURE_TOKEN);
-    expect(storage.getItem(PSEUDO_KEY)).toBe('invité-ab12');
-  });
-
-  it('builds the provisional pseudo from 4 base36 characters', () => {
-    expect(provisionalPseudo()).toMatch(/^invité-[0-9a-z]{4}$/);
+    expect(storage.getItem(PSEUDO_KEY)).toBe('Camille');
   });
 });
 
@@ -127,7 +140,7 @@ describe('return visit', () => {
   it('hello carries the stored token and pseudo', () => {
     storage.setItem(TOKEN_KEY, 'old-token');
     storage.setItem(PSEUDO_KEY, 'Camille');
-    connection.start();
+    connection.start('Camille');
     last().open();
 
     expect(last().sent).toEqual([{ type: 'hello', pseudo: 'Camille', sessionToken: 'old-token', watchSeats: [] }]);
@@ -136,7 +149,7 @@ describe('return visit', () => {
   it('replaces the token when welcome brings a different one', () => {
     storage.setItem(TOKEN_KEY, 'old-token');
     storage.setItem(PSEUDO_KEY, 'Camille');
-    connection.start();
+    connection.start('Camille');
     connectAndWelcome();
 
     expect(storage.getItem(TOKEN_KEY)).toBe(FIXTURE_TOKEN);
@@ -146,7 +159,7 @@ describe('return visit', () => {
 
 describe('heartbeat', () => {
   it('sends ping every second while connected', () => {
-    connection.start();
+    connection.start('Camille');
     const socket = connectAndWelcome();
 
     vi.advanceTimersByTime(HEARTBEAT_MS * 3);
@@ -154,7 +167,7 @@ describe('heartbeat', () => {
   });
 
   it('stays connected while the server keeps pinging', () => {
-    connection.start();
+    connection.start('Camille');
     const socket = connectAndWelcome();
 
     for (let i = 0; i < 10; i++) {
@@ -168,7 +181,7 @@ describe('heartbeat', () => {
 
 describe('silence', () => {
   it('after 4 s without a message: lost, socket closed, reconnect with the same token', () => {
-    connection.start();
+    connection.start('Camille');
     const first = connectAndWelcome();
 
     vi.advanceTimersByTime(DISCONNECT_MS - 1);
@@ -183,14 +196,14 @@ describe('silence', () => {
     last().open();
     expect(last().sent[0]).toEqual({
       type: 'hello',
-      pseudo: 'invité-ab12',
+      pseudo: 'Camille',
       sessionToken: FIXTURE_TOKEN,
       watchSeats: [],
     });
   });
 
   it('a socket that never answers is lost after 4 s too', () => {
-    connection.start();
+    connection.start('Camille');
     vi.advanceTimersByTime(DISCONNECT_MS);
     expect(status()).toBe('lost');
     expect(sockets[0].closed).toBe(true);
@@ -199,7 +212,7 @@ describe('silence', () => {
 
 describe('socket closed', () => {
   it('a close event sets lost and reconnects', () => {
-    connection.start();
+    connection.start('Camille');
     connectAndWelcome().serverClose();
 
     expect(status()).toBe('lost');
@@ -211,7 +224,7 @@ describe('socket closed', () => {
   });
 
   it('events of an older socket are ignored', () => {
-    connection.start();
+    connection.start('Camille');
     const first = connectAndWelcome();
     const firstOnClose = first.onclose;
     const firstOnMessage = first.onmessage;
@@ -232,7 +245,7 @@ describe('socket closed', () => {
 
 describe('reconnect', () => {
   it('retries after 1 s, 2 s, then 4 s at most, and resets on welcome', () => {
-    connection.start();
+    connection.start('Camille');
     const delays: number[] = [];
     let elapsed = 0;
     const loseAndMeasure = () => {
@@ -257,7 +270,7 @@ describe('reconnect', () => {
 
 describe('pseudo taken', () => {
   it('rejected PSEUDO_TAKEN: status rejected, no automatic retry', () => {
-    connection.start();
+    connection.start('Camille');
     last().open();
     last().receive(PSEUDO_TAKEN);
 
@@ -268,20 +281,34 @@ describe('pseudo taken', () => {
     expect(status()).toBe('rejected');
   });
 
-  it('a later start() after rejected opens a new socket', () => {
+  it('a later start() with another pseudo after rejected opens a new socket and stores that pseudo', () => {
+    connection.start('Camille');
+    last().open();
+    last().receive(PSEUDO_TAKEN);
+    expect(storage.getItem(PSEUDO_KEY)).toBeNull();
+
+    connection.start('Dominique');
+    expect(sockets).toHaveLength(2);
+    expect(status()).toBe('connecting');
+    last().open();
+    expect(last().sent[0]).toEqual({ type: 'hello', pseudo: 'Dominique', watchSeats: [] });
+    last().receive(WELCOME);
+    expect(storage.getItem(PSEUDO_KEY)).toBe('Dominique');
+  });
+
+  it('a stored pseudo that is taken brings the pseudo screen back', () => {
+    storage.setItem(PSEUDO_KEY, 'Camille');
     connection.start();
     last().open();
     last().receive(PSEUDO_TAKEN);
 
-    connection.start();
-    expect(sockets).toHaveLength(2);
-    expect(status()).toBe('connecting');
+    expect(status()).toBe('rejected');
   });
 });
 
 describe('stop', () => {
   it('closes the socket and never reconnects', () => {
-    connection.start();
+    connection.start('Camille');
     const socket = connectAndWelcome();
     connection.stop();
 
@@ -308,13 +335,13 @@ describe('two first-visit tabs sharing one storage', () => {
           setInterval: (callback, ms) => setInterval(callback, ms),
           clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
         },
-        randomPseudo: () => pseudo,
+        newCmdId: () => `${pseudo}-cmd`,
       });
-    const tabA = makeTab('invité-aaaa');
-    const tabB = makeTab('invité-bbbb');
-    tabA.start();
+    const tabA = makeTab('Alice');
+    const tabB = makeTab('Bob');
+    tabA.start('Alice');
     const socketA = last();
-    tabB.start();
+    tabB.start('Bob');
     const socketB = last();
     socketA.open();
     socketB.open();
@@ -324,8 +351,53 @@ describe('two first-visit tabs sharing one storage', () => {
     socketB.receive(JSON.stringify({ ...JSON.parse(WELCOME), sessionToken: 'token-of-tab-b' }));
 
     expect(storage.getItem(TOKEN_KEY)).toBe('token-of-tab-b');
-    expect(storage.getItem(PSEUDO_KEY)).toBe('invité-bbbb');
+    expect(storage.getItem(PSEUDO_KEY)).toBe('Bob');
     tabA.stop();
     tabB.stop();
+  });
+});
+
+describe('table commands', () => {
+  it('send adds a fresh cmdId and returns it, only while connected', () => {
+    connection.start('Camille');
+    expect(connection.send({ type: 'createTable' })).toBeNull();
+    const socket = connectAndWelcome();
+
+    expect(connection.send({ type: 'createTable' })).toBe('cmd-1');
+    expect(connection.send({ type: 'takeSeat', tableId: 't-1', seat: 'S' })).toBe('cmd-2');
+    expect(socket.sent.slice(1)).toEqual([
+      { type: 'createTable', cmdId: 'cmd-1' },
+      { type: 'takeSeat', cmdId: 'cmd-2', tableId: 't-1', seat: 'S' },
+    ]);
+
+    socket.serverClose();
+    expect(connection.send({ type: 'createTable' })).toBeNull();
+  });
+
+  it('tableCreated and command refusals go to the subscribers', () => {
+    const events: ConnectionEvent[] = [];
+    const unsubscribe = connection.subscribe((event) => events.push(event));
+    connection.start('Camille');
+    const socket = connectAndWelcome();
+
+    socket.receive(TABLE_CREATED);
+    socket.receive(SEAT_TAKEN);
+    unsubscribe();
+    socket.receive(TABLE_CREATED);
+
+    expect(events).toEqual([JSON.parse(TABLE_CREATED), JSON.parse(SEAT_TAKEN)]);
+    expect(status()).toBe('connected');
+  });
+
+  it('table views go to the store: the watcher slot without seat, the seat slot with one', () => {
+    connection.start('Camille');
+    const socket = connectAndWelcome();
+
+    socket.receive(WATCHER_VIEW);
+    expect(store.getSnapshot().watcherView).toEqual(JSON.parse(WATCHER_VIEW));
+
+    socket.receive(BIDDING_VIEW);
+    expect(store.getSnapshot().tableViews.S).toEqual(JSON.parse(BIDDING_VIEW));
+    expect(store.getSnapshot().watcherView).toBeNull();
   });
 });

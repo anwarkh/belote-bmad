@@ -17,18 +17,26 @@ import belote.app.ManualClock;
 import belote.app.ManualScheduler;
 import belote.app.Timing;
 import belote.app.lobby.LobbyMessage.ConnectionLost;
+import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
+import belote.app.lobby.LobbyMessage.TakeSeat;
+import belote.app.table.TableActor;
+import belote.app.table.TableView;
+import belote.app.table.TableViewSink;
+import belote.domain.Seat;
 
 class LobbyActorTest {
 
     private final ManualClock clock = new ManualClock(1_000_000);
     private final ManualScheduler scheduler = new ManualScheduler(clock);
     private final AtomicInteger tokenCounter = new AtomicInteger();
+    private final AtomicInteger tableCounter = new AtomicInteger();
     private LobbyActor lobby;
 
     @BeforeEach
     void start() {
-        lobby = new LobbyActor(clock, scheduler, () -> "token-" + tokenCounter.incrementAndGet());
+        lobby = new LobbyActor(clock, scheduler, () -> "token-" + tokenCounter.incrementAndGet(),
+                () -> "table-" + tableCounter.incrementAndGet(), () -> 7L);
         lobby.start();
     }
 
@@ -36,6 +44,72 @@ class LobbyActorTest {
     void stop() throws InterruptedException {
         lobby.stop();
         assertThat(lobby.awaitStopped(Duration.ofSeconds(5))).isTrue();
+        for (TableActor table : lobby.tables().actors()) {
+            table.stop();
+            assertThat(table.awaitStopped(Duration.ofSeconds(5))).isTrue();
+        }
+    }
+
+    @Test
+    void createTableStartsATableAndPublishesItBeforeReplying() throws Exception {
+        hello("conn-1", "Camille", null);
+        assertThat(lobby.tables().size()).isZero();
+
+        assertThat(createTable("c-1", "token-1")).isEqualTo("created:c-1:table-1");
+        assertThat(lobby.tables().find("table-1")).isPresent();
+        assertThat(createTable("c-2", "token-1")).isEqualTo("created:c-2:table-2");
+        assertThat(lobby.tables().size()).isEqualTo(2);
+        assertThat(createTable("c-3", "unknown")).isEqualTo("rejected:c-3:BAD_MESSAGE");
+    }
+
+    @Test
+    void takeSeatOnAnUnknownTableIsRefused() throws Exception {
+        hello("conn-1", "Camille", null);
+        Recorder sink = new Recorder();
+
+        lobby.tell(new TakeSeat("c-1", "token-1", "nope", Seat.S, "conn-1", sink));
+
+        assertThat(sink.next()).isEqualTo("c-1:UNKNOWN_TABLE");
+    }
+
+    @Test
+    void takeSeatReservesTheSessionAndTheTableSeatsItWithItsPseudo() throws Exception {
+        hello("conn-1", "Camille", null);
+        createTable("c-1", "token-1");
+        createTable("c-2", "token-1");
+        Recorder sink = new Recorder();
+
+        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, "conn-1", sink));
+        TableView view = (TableView) sink.next();
+        assertThat(view.seat()).contains(Seat.S);
+        assertThat(view.seats().get(Seat.S.ordinal()).pseudo()).contains("Camille");
+
+        // One table per session (AD-8): another seat, here or at another table, is refused by the lobby.
+        lobby.tell(new TakeSeat("c-4", "token-1", "table-1", Seat.N, "conn-1", sink));
+        assertThat(sink.next()).isEqualTo("c-4:ALREADY_SEATED");
+        lobby.tell(new TakeSeat("c-5", "token-1", "table-2", Seat.N, "conn-1", sink));
+        assertThat(sink.next()).isEqualTo("c-5:ALREADY_SEATED");
+    }
+
+    @Test
+    void aSeatRefusedByTheTableReleasesTheReservation() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+        createTable("c-2", "token-1");
+        Recorder first = new Recorder();
+        Recorder second = new Recorder();
+        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.S, "conn-1", first));
+        first.next();
+
+        lobby.tell(new TakeSeat("c-4", "token-2", "table-1", Seat.S, "conn-2", second));
+        assertThat(second.next()).isEqualTo("c-4:SEAT_TAKEN");
+
+        // The table tells the release to the lobby before it answers, so it is handled before the next command.
+        lobby.tell(new TakeSeat("c-5", "token-2", "table-2", Seat.N, "conn-2", second));
+        Object outcome = second.next();
+        assertThat(outcome).isInstanceOf(TableView.class);
+        assertThat(((TableView) outcome).seat()).contains(Seat.N);
     }
 
     @Test
@@ -159,6 +233,47 @@ class LobbyActorTest {
 
         assertThat(hello("conn-2", "Other", null)).isEqualTo("welcome:token-2");
         assertThat(scheduler.pendingCount()).isZero();
+    }
+
+    /** Tells a createTable and waits for its reply: {@code created:<cmdId>:<tableId>} or {@code rejected:...}. */
+    private String createTable(String cmdId, String token) throws InterruptedException {
+        BlockingQueue<String> replies = new LinkedBlockingQueue<>();
+        lobby.tell(new CreateTable(cmdId, token, new CreateTableReply() {
+            @Override
+            public void created(String id, String tableId) {
+                replies.add("created:" + id + ":" + tableId);
+            }
+
+            @Override
+            public void rejected(String id, String code) {
+                replies.add("rejected:" + id + ":" + code);
+            }
+        }));
+        String reply = replies.poll(5, TimeUnit.SECONDS);
+        assertThat(reply).as("lobby reply to %s", cmdId).isNotNull();
+        return reply;
+    }
+
+    /** A table sink: views as {@link TableView}, refusals as {@code "cmdId:code"}. */
+    private static final class Recorder implements TableViewSink {
+
+        final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
+
+        @Override
+        public void view(TableView view) {
+            events.add(view);
+        }
+
+        @Override
+        public void rejected(String cmdId, String code) {
+            events.add(cmdId + ":" + code);
+        }
+
+        Object next() throws InterruptedException {
+            Object next = events.poll(5, TimeUnit.SECONDS);
+            assertThat(next).as("next table event").isNotNull();
+            return next;
+        }
     }
 
     /** Tells a hello and waits for its reply, rendered as {@code welcome:<token>} or {@code rejected:<code>}. */

@@ -1,6 +1,20 @@
 // Protocol messages (AD-6). Every type here has a fixture in protocol/fixtures/. Literal unions, no `enum`.
 
 export type Seat = 'N' | 'E' | 'S' | 'W';
+export type Suit = 'S' | 'H' | 'D' | 'C';
+export type Phase = 'BIDDING' | 'PLAYING' | 'DEAL_OVER' | 'GAME_OVER';
+export type Level = 'SIMPLE' | 'DOUBLED' | 'REDOUBLED';
+export type Line =
+  | 'SIMPLE_MADE'
+  | 'SIMPLE_FAILED'
+  | 'DOUBLED_MADE'
+  | 'DOUBLED_FAILED'
+  | 'REDOUBLED_MADE'
+  | 'REDOUBLED_FAILED'
+  | 'CAPOT_MADE'
+  | 'CAPOT_FAILED'
+  | 'UNANNOUNCED_CAPOT';
+export type DeclarationKind = 'BELOTE' | 'REBELOTE';
 
 export type Hello = {
   type: 'hello';
@@ -18,7 +32,19 @@ export type Ping = {
   type: 'ping';
 };
 
-export type RejectionCode = 'BAD_MESSAGE' | 'PSEUDO_TAKEN';
+export type RejectionCode =
+  | 'BAD_MESSAGE'
+  | 'PSEUDO_TAKEN'
+  | 'UNKNOWN_TABLE'
+  | 'SEAT_TAKEN'
+  | 'ALREADY_SEATED'
+  | 'NOT_YOUR_SEAT'
+  | 'GAME_STARTED'
+  | 'NO_GAME'
+  | 'NOT_YOUR_TURN'
+  | 'ILLEGAL_BID'
+  | 'ILLEGAL_CARD'
+  | 'WRONG_PHASE';
 
 export type Rejected = {
   type: 'rejected';
@@ -26,12 +52,108 @@ export type Rejected = {
   code: RejectionCode;
 };
 
-export type ClientMessage = Hello | Ping;
-export type ServerMessage = Welcome | Ping | Rejected;
+// --- tables (epic 3, entry 1) ---------------------------------------------------------------------------
+
+export type CreateTable = { type: 'createTable'; cmdId: string };
+export type TableCreated = { type: 'tableCreated'; cmdId: string; tableId: string };
+export type OpenTable = { type: 'openTable'; cmdId: string; tableId: string };
+export type TakeSeat = { type: 'takeSeat'; cmdId: string; tableId: string; seat: Seat };
+export type SetReady = { type: 'setReady'; cmdId: string; tableId: string; seat: Seat };
+export type PlaceBid = { type: 'placeBid'; cmdId: string; tableId: string; seat: Seat; value: number; trump: Suit };
+export type Pass = { type: 'pass'; cmdId: string; tableId: string; seat: Seat };
+export type PlayCard = { type: 'playCard'; cmdId: string; tableId: string; seat: Seat; card: string };
+
+/** A player action on the wire: an entry of `legalActions`, or `recent.lastMove.action`. */
+export type LegalAction = { kind: 'bid'; value: number; trump: Suit } | { kind: 'pass' } | { kind: 'playCard'; card: string };
+
+export type SeatInfo = { seat: Seat; pseudo?: string; ready: boolean };
+export type BidInfo = { seat: Seat; value: number; trump: Suit };
+export type ContractInfo = { taker: Seat; value: number; trump: Suit; level: Level };
+export type TrickInfo = { leader: Seat; plays: { seat: Seat; card: string }[] };
+export type Move = { seat: Seat; action: LegalAction; auto: boolean };
+export type TeamResult = { cardPoints: number; rounded: number; belote: number; points: number };
+export type DealResult = { contract: ContractInfo; made: boolean; line: Line; ns: TeamResult; ew: TeamResult };
+export type Recent = {
+  lastTrick?: TrickInfo;
+  lastMove?: Move;
+  belote?: { seat: Seat; declaration: DeclarationKind };
+  dealResult?: DealResult;
+};
+export type Score = { ns: number; ew: number };
+
+/** One seat's game: its own hand only, the public state, and its legal actions (AD-2, AD-6). */
+export type Game = {
+  hand: string[];
+  phase: Phase;
+  dealer: Seat;
+  toAct: Seat[];
+  bids: BidInfo[];
+  doubler?: Seat;
+  contract?: ContractInfo;
+  currentTrick?: TrickInfo;
+  recent: Recent;
+  score: Score;
+  legalActions: LegalAction[];
+};
+
+/** A full table view. A watcher's view has neither `seat` nor `game`. */
+export type TableView = {
+  type: 'tableView';
+  tableId: string;
+  version: number;
+  seat?: Seat;
+  seats: SeatInfo[];
+  game?: Game;
+};
+
+/** Table commands; each carries a client-chosen `cmdId`. */
+export type TableCommand = CreateTable | OpenTable | TakeSeat | SetReady | PlaceBid | Pass | PlayCard;
+
+/** A table command before `connection.send` gives it its `cmdId`. */
+export type CommandInput = TableCommand extends infer C ? (C extends TableCommand ? Omit<C, 'cmdId'> : never) : never;
+
+export type ClientMessage = Hello | Ping | TableCommand;
+export type ServerMessage = Welcome | Ping | Rejected | TableCreated | TableView;
 export type Message = ClientMessage | ServerMessage;
 
-const SEATS: readonly Seat[] = ['N', 'E', 'S', 'W'];
-const REJECTION_CODES: readonly RejectionCode[] = ['BAD_MESSAGE', 'PSEUDO_TAKEN'];
+export const SEATS: readonly Seat[] = ['N', 'E', 'S', 'W'];
+export const SUITS: readonly Suit[] = ['S', 'H', 'D', 'C'];
+const PHASES: readonly Phase[] = ['BIDDING', 'PLAYING', 'DEAL_OVER', 'GAME_OVER'];
+const LEVELS: readonly Level[] = ['SIMPLE', 'DOUBLED', 'REDOUBLED'];
+const LINES: readonly Line[] = [
+  'SIMPLE_MADE',
+  'SIMPLE_FAILED',
+  'DOUBLED_MADE',
+  'DOUBLED_FAILED',
+  'REDOUBLED_MADE',
+  'REDOUBLED_FAILED',
+  'CAPOT_MADE',
+  'CAPOT_FAILED',
+  'UNANNOUNCED_CAPOT',
+];
+const DECLARATIONS: readonly DeclarationKind[] = ['BELOTE', 'REBELOTE'];
+const REJECTION_CODES: readonly RejectionCode[] = [
+  'BAD_MESSAGE',
+  'PSEUDO_TAKEN',
+  'UNKNOWN_TABLE',
+  'SEAT_TAKEN',
+  'ALREADY_SEATED',
+  'NOT_YOUR_SEAT',
+  'GAME_STARTED',
+  'NO_GAME',
+  'NOT_YOUR_TURN',
+  'ILLEGAL_BID',
+  'ILLEGAL_CARD',
+  'WRONG_PHASE',
+];
+const CARD_CODE = /^[789TJQKA][SHDC]$/;
+
+/** Thrown inside the parsers on a malformed shape, caught by `parseMessage`. */
+class Malformed extends Error {}
+
+function fail(): never {
+  throw new Malformed();
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -49,17 +171,155 @@ function isRejectionCode(value: unknown): value is RejectionCode {
   return REJECTION_CODES.includes(value as RejectionCode);
 }
 
-/** Parses any protocol message. Returns `null` for non-JSON, an unknown `type` or a malformed shape. */
-export function parseMessage(raw: string): Message | null {
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
-    return null;
+function oneOf<T>(values: readonly T[], value: unknown): T {
+  return values.includes(value as T) ? (value as T) : fail();
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : fail();
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : fail();
+}
+
+function int(value: unknown): number {
+  return Number.isInteger(value) ? (value as number) : fail();
+}
+
+function bool(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : fail();
+}
+
+function card(value: unknown): string {
+  return typeof value === 'string' && CARD_CODE.test(value) ? value : fail();
+}
+
+function seat(value: unknown): Seat {
+  return oneOf(SEATS, value);
+}
+
+function suit(value: unknown): Suit {
+  return oneOf(SUITS, value);
+}
+
+function list<T>(value: unknown, item: (v: unknown) => T): T[] {
+  return Array.isArray(value) ? value.map(item) : fail();
+}
+
+function optional<T>(value: unknown, parse: (v: unknown) => T): T | undefined {
+  return value === undefined ? undefined : parse(value);
+}
+
+/** Copies `source` without its `undefined` values, so a parsed message has exactly the keys of its JSON. */
+function compact<T extends Record<string, unknown>>(source: T): T {
+  return Object.fromEntries(Object.entries(source).filter(([, v]) => v !== undefined)) as T;
+}
+
+function legalAction(value: unknown): LegalAction {
+  const data = record(value);
+  switch (data.kind) {
+    case 'bid':
+      return { kind: 'bid', value: int(data.value), trump: suit(data.trump) };
+    case 'pass':
+      return { kind: 'pass' };
+    case 'playCard':
+      return { kind: 'playCard', card: card(data.card) };
+    default:
+      return fail();
   }
-  if (!isRecord(data)) {
-    return null;
-  }
+}
+
+function contract(value: unknown): ContractInfo {
+  const data = record(value);
+  return { taker: seat(data.taker), value: int(data.value), trump: suit(data.trump), level: oneOf(LEVELS, data.level) };
+}
+
+function trick(value: unknown): TrickInfo {
+  const data = record(value);
+  return {
+    leader: seat(data.leader),
+    plays: list(data.plays, (p) => {
+      const play = record(p);
+      return { seat: seat(play.seat), card: card(play.card) };
+    }),
+  };
+}
+
+function teamResult(value: unknown): TeamResult {
+  const data = record(value);
+  return { cardPoints: int(data.cardPoints), rounded: int(data.rounded), belote: int(data.belote), points: int(data.points) };
+}
+
+function recent(value: unknown): Recent {
+  const data = record(value);
+  return compact({
+    lastTrick: optional(data.lastTrick, trick),
+    lastMove: optional(data.lastMove, (v) => {
+      const move = record(v);
+      return { seat: seat(move.seat), action: legalAction(move.action), auto: bool(move.auto) };
+    }),
+    belote: optional(data.belote, (v) => {
+      const declared = record(v);
+      return { seat: seat(declared.seat), declaration: oneOf(DECLARATIONS, declared.declaration) };
+    }),
+    dealResult: optional(data.dealResult, (v) => {
+      const result = record(v);
+      return {
+        contract: contract(result.contract),
+        made: bool(result.made),
+        line: oneOf(LINES, result.line),
+        ns: teamResult(result.ns),
+        ew: teamResult(result.ew),
+      };
+    }),
+  });
+}
+
+function game(value: unknown): Game {
+  const data = record(value);
+  return compact({
+    hand: list(data.hand, card),
+    phase: oneOf(PHASES, data.phase),
+    dealer: seat(data.dealer),
+    toAct: list(data.toAct, seat),
+    bids: list(data.bids, (v) => {
+      const bid = record(v);
+      return { seat: seat(bid.seat), value: int(bid.value), trump: suit(bid.trump) };
+    }),
+    doubler: optional(data.doubler, seat),
+    contract: optional(data.contract, contract),
+    currentTrick: optional(data.currentTrick, trick),
+    recent: recent(data.recent),
+    score: (() => {
+      const score = record(data.score);
+      return { ns: int(score.ns), ew: int(score.ew) };
+    })(),
+    legalActions: list(data.legalActions, legalAction),
+  });
+}
+
+function tableView(data: Record<string, unknown>): TableView {
+  const view: TableView = compact({
+    type: 'tableView' as const,
+    tableId: str(data.tableId),
+    version: int(data.version),
+    seat: optional(data.seat, seat),
+    seats: list(data.seats, (v) => {
+      const info = record(v);
+      return compact({ seat: seat(info.seat), pseudo: optional(info.pseudo, str), ready: bool(info.ready) });
+    }),
+    game: optional(data.game, game),
+  });
+  if (view.game !== undefined && view.seat === undefined) fail(); // a watcher never sees a game (AD-6)
+  return view;
+}
+
+function seatCommand(data: Record<string, unknown>) {
+  return { cmdId: str(data.cmdId), tableId: str(data.tableId), seat: seat(data.seat) };
+}
+
+function parseData(data: Record<string, unknown>): Message | null {
   switch (data.type) {
     case 'hello': {
       const { pseudo, sessionToken, watchSeats } = data;
@@ -78,13 +338,54 @@ export function parseMessage(raw: string): Message | null {
       if (!isRejectionCode(code) || !isOptionalString(cmdId)) return null;
       return cmdId === undefined ? { type: 'rejected', code } : { type: 'rejected', cmdId, code };
     }
+    case 'createTable':
+      return { type: 'createTable', cmdId: str(data.cmdId) };
+    case 'tableCreated':
+      return { type: 'tableCreated', cmdId: str(data.cmdId), tableId: str(data.tableId) };
+    case 'openTable':
+      return { type: 'openTable', cmdId: str(data.cmdId), tableId: str(data.tableId) };
+    case 'takeSeat':
+      return { type: 'takeSeat', ...seatCommand(data) };
+    case 'setReady':
+      return { type: 'setReady', ...seatCommand(data) };
+    case 'placeBid':
+      return { type: 'placeBid', ...seatCommand(data), value: int(data.value), trump: suit(data.trump) };
+    case 'pass':
+      return { type: 'pass', ...seatCommand(data) };
+    case 'playCard':
+      return { type: 'playCard', ...seatCommand(data), card: card(data.card) };
+    case 'tableView':
+      return tableView(data);
     default:
       return null;
   }
 }
 
+/** Parses any protocol message. Returns `null` for non-JSON, an unknown `type` or a malformed shape. */
+export function parseMessage(raw: string): Message | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(data)) {
+    return null;
+  }
+  try {
+    return parseData(data);
+  } catch (e) {
+    if (e instanceof Malformed) return null;
+    throw e;
+  }
+}
+
+const SERVER_TYPES: readonly ServerMessage['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView'];
+
 /** Parses a frame received from the server. Returns `null` for anything that is not a server message. */
 export function parseServerMessage(raw: string): ServerMessage | null {
   const message = parseMessage(raw);
-  return message === null || message.type === 'hello' ? null : message;
+  return message !== null && (SERVER_TYPES as readonly string[]).includes(message.type)
+    ? (message as ServerMessage)
+    : null;
 }

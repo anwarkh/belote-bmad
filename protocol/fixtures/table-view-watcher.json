@@ -1,0 +1,11 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 3,
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "ready": false },
+    { "seat": "S", "pseudo": "Dominique", "ready": false },
+    { "seat": "W", "ready": false }
+  ]
+}

@@ -40,3 +40,48 @@ Les identifiants du protocole sont en anglais.
   Une reconnexion avec le jeton avant l'échéance annule l'expiration.
 - **Frontière réseau :** la poignée de main est refusée (403) si l'en-tête `Origin` est absent ou si son hôte n'est pas
   `PUBLIC_HOST`. Un message texte de plus de 4 096 caractères ferme la connexion avec le code 1009.
+
+## Tables (epic 3, entrée 1)
+
+| Fixture | Sens | Forme |
+| --- | --- | --- |
+| `create-table.json` | client → serveur | `{ type: "createTable", cmdId }` |
+| `table-created.json` | serveur → client | `{ type: "tableCreated", cmdId, tableId }` — le client va sur `/t/{tableId}` |
+| `open-table.json` | client → serveur | `{ type: "openTable", cmdId, tableId }` — la connexion suit la table et reçoit sa `tableView` |
+| `take-seat.json` | client → serveur | `{ type: "takeSeat", cmdId, tableId, seat }` |
+| `set-ready.json` | client → serveur | `{ type: "setReady", cmdId, tableId, seat }` — Prêt ; la partie démarre quand les 4 sièges sont pris et prêts |
+| `place-bid.json` | client → serveur | `{ type: "placeBid", cmdId, tableId, seat, value, trump }` — `value` de 90 à 180, ou 250 pour le capot |
+| `pass.json` | client → serveur | `{ type: "pass", cmdId, tableId, seat }` |
+| `play-card.json` | client → serveur | `{ type: "playCard", cmdId, tableId, seat, card }` — sans annonce |
+| `table-view-watcher.json` | serveur → client | `tableView` d'une session sans siège : ni `seat` ni `game` |
+| `table-view-bidding.json` | serveur → client | `tableView` d'un siège pendant les enchères |
+| `table-view-playing.json` | serveur → client | `tableView` d'un siège pendant le jeu de la carte |
+| `table-view-deal-over.json` | serveur → client | `tableView` d'un siège après le 8ᵉ pli : `phase: "DEAL_OVER"`, `recent.dealResult` et `score` |
+| `rejected-<code>.json` | serveur → client | `{ type: "rejected", cmdId, code }`, un fichier par code ci-dessous |
+
+- **Commandes :** toute commande de table porte `cmdId` (choisi par le client) ; les commandes d'un siège portent aussi
+  `tableId` et `seat` (AD-13). Elles ne sont acceptées qu'après `welcome`, sinon `rejected BAD_MESSAGE`, de même
+  qu'un champ manquant ou un code de carte invalide (sans `cmdId`). Un refus ne change rien.
+- **`tableView` :** `{ type, tableId, version, seat?, seats: [{ seat, pseudo?, ready }] ×4, game? }`. Une connexion suit
+  au plus une table. La session assise à un siège reçoit la vue de ce siège sur chacune de ses connexions ; les autres
+  reçoivent la vue sans siège. Après chaque changement, chaque connexion reçoit une vue complète de `version`
+  supérieure ; le client ne remplace sa vue que si la `version` est strictement supérieure (AD-6).
+- **`game` :** `{ hand, phase, dealer, toAct, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
+  - `hand` : la main du siège seulement, en codes carte (`JH`). Aucune autre main, ni graine, ni état de l'aléa.
+  - `phase` : `BIDDING | PLAYING | DEAL_OVER | GAME_OVER` ; `trump` : `S | H | D | C`.
+  - `bids` : `[{ seat, value, trump }]` ; `contract` : `{ taker, value, trump, level: SIMPLE | DOUBLED | REDOUBLED }`.
+  - `currentTrick` et `recent.lastTrick` : `{ leader, plays: [{ seat, card }] }`.
+  - `recent` : `{ lastTrick?, lastMove?: { seat, action, auto }, belote?: { seat, declaration }, dealResult? }`.
+  - `dealResult` : `{ contract, made, line, ns, ew }`, où `ns`/`ew` valent `{ cardPoints, rounded, belote, points }`.
+  - `legalActions` et `lastMove.action` : `{ kind: "bid", value, trump } | { kind: "pass" } | { kind: "playCard", card }`.
+    Chaque bouton du client est la traduction directe d'une action légale. Le contre, le surcontre et l'annonce de la
+    belote n'y figurent pas encore (entrée 4).
+- **Codes de refus des tables :**
+  - `UNKNOWN_TABLE` : aucune table ne porte ce `tableId` ;
+  - `SEAT_TAKEN` : le siège est déjà pris ;
+  - `ALREADY_SEATED` : la session est déjà assise, à cette table ou à une autre ;
+  - `NOT_YOUR_SEAT` : le siège n'est pas lié à la session ;
+  - `GAME_STARTED` : Prêt alors que la partie a commencé ;
+  - `NO_GAME` : action de jeu avant le début de la partie ;
+  - `WRONG_PHASE` : action hors de sa phase, dont toute action après le 8ᵉ pli (la donne suivante vient avec l'entrée 2) ;
+  - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`.

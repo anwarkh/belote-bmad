@@ -13,9 +13,31 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'ping.json': 'ping',
   'rejected.json': 'rejected',
   'rejected-pseudo-taken.json': 'rejected',
+  'create-table.json': 'createTable',
+  'table-created.json': 'tableCreated',
+  'open-table.json': 'openTable',
+  'take-seat.json': 'takeSeat',
+  'set-ready.json': 'setReady',
+  'place-bid.json': 'placeBid',
+  'pass.json': 'pass',
+  'play-card.json': 'playCard',
+  'table-view-watcher.json': 'tableView',
+  'table-view-bidding.json': 'tableView',
+  'table-view-playing.json': 'tableView',
+  'table-view-deal-over.json': 'tableView',
+  'rejected-unknown-table.json': 'rejected',
+  'rejected-seat-taken.json': 'rejected',
+  'rejected-already-seated.json': 'rejected',
+  'rejected-not-your-seat.json': 'rejected',
+  'rejected-game-started.json': 'rejected',
+  'rejected-no-game.json': 'rejected',
+  'rejected-not-your-turn.json': 'rejected',
+  'rejected-illegal-bid.json': 'rejected',
+  'rejected-illegal-card.json': 'rejected',
+  'rejected-wrong-phase.json': 'rejected',
 };
 
-const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected'];
+const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView'];
 
 const fixtures = readdirSync(FIXTURES_DIR)
   .filter((name) => name.endsWith('.json'))
@@ -52,6 +74,42 @@ describe('rejection codes', () => {
   ])('%s carries %s', (name, code) => {
     const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
     expect(parseServerMessage(raw)).toEqual({ type: 'rejected', code });
+  });
+});
+
+describe('table rejection codes', () => {
+  it.each([
+    ['rejected-unknown-table.json', 'UNKNOWN_TABLE'],
+    ['rejected-seat-taken.json', 'SEAT_TAKEN'],
+    ['rejected-already-seated.json', 'ALREADY_SEATED'],
+    ['rejected-not-your-seat.json', 'NOT_YOUR_SEAT'],
+    ['rejected-game-started.json', 'GAME_STARTED'],
+    ['rejected-no-game.json', 'NO_GAME'],
+    ['rejected-not-your-turn.json', 'NOT_YOUR_TURN'],
+    ['rejected-illegal-bid.json', 'ILLEGAL_BID'],
+    ['rejected-illegal-card.json', 'ILLEGAL_CARD'],
+    ['rejected-wrong-phase.json', 'WRONG_PHASE'],
+  ])('%s carries %s with its cmdId', (name, code) => {
+    const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
+    expect(parseServerMessage(raw)).toEqual({ type: 'rejected', cmdId: JSON.parse(raw).cmdId, code });
+  });
+});
+
+describe('table views (AD-6)', () => {
+  const views = fixtures.filter(({ name }) => EXPECTED_TYPE[name] === 'tableView');
+
+  it.each(views)('$name holds only its seat hand, and a game only with a seat', ({ raw }) => {
+    const view = parseServerMessage(raw);
+    if (view?.type !== 'tableView') throw new Error('not a table view');
+    expect(view.game === undefined).toBe(view.seat === undefined);
+    expect(raw).not.toMatch(/"(seed|dealSeed|rngCounter|hands)"/);
+    expect(view.game?.hand.length ?? 0).toBeLessThanOrEqual(8);
+  });
+
+  it('rejects a watcher view carrying a game, and a malformed card', () => {
+    const playing = JSON.parse(views.find(({ name }) => name === 'table-view-playing.json')!.raw);
+    expect(parseServerMessage(JSON.stringify({ ...playing, seat: undefined }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...playing, game: { ...playing.game, hand: ['ZZ'] } }))).toBeNull();
   });
 });
 

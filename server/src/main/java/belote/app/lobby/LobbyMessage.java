@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Objects;
 
 import belote.app.TimerToken;
+import belote.app.table.TableViewSink;
+import belote.domain.Seat;
 
 /** Messages of the {@link LobbyActor}. */
 public sealed interface LobbyMessage {
@@ -41,6 +43,43 @@ public sealed interface LobbyMessage {
         public SessionExpired {
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(timer, "timer");
+        }
+    }
+
+    /** Session {@code sessionToken} creates a table (AD-8): the lobby starts its actor and publishes it. */
+    record CreateTable(String cmdId, String sessionToken, CreateTableReply reply) implements LobbyMessage {
+
+        public CreateTable {
+            Objects.requireNonNull(cmdId, "cmdId");
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(reply, "reply");
+        }
+    }
+
+    /**
+     * Session {@code sessionToken} asks for {@code seat} at {@code tableId} through connection {@code connId}. Every
+     * arrival goes through the lobby (AD-8): it reserves the session for the table, then the table confirms or
+     * refuses, and a refusal releases the reservation ({@link SeatReleased}). Refusals go to {@code sink}.
+     */
+    record TakeSeat(String cmdId, String sessionToken, String tableId, Seat seat, String connId, TableViewSink sink)
+            implements LobbyMessage {
+
+        public TakeSeat {
+            Objects.requireNonNull(cmdId, "cmdId");
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(tableId, "tableId");
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(connId, "connId");
+            Objects.requireNonNull(sink, "sink");
+        }
+    }
+
+    /** Sent by a table that refused a {@link TakeSeat}: the lobby releases the session's reservation. */
+    record SeatReleased(String sessionToken, String tableId) implements LobbyMessage {
+
+        public SeatReleased {
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(tableId, "tableId");
         }
     }
 }

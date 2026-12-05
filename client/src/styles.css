@@ -1,0 +1,399 @@
+/* Mobile first (NFR-4, NFR-5): everything fits 360 px wide, tap targets are at least 44 px high. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: #1b1b1b;
+  background: #2f6b3e;
+  --felt: #2f6b3e;
+  --paper: #fdfdf8;
+  --accent: #f2b705;
+  --red: #c62828;
+  --gap: 0.5rem;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: var(--gap);
+  overflow-x: hidden;
+}
+
+.app-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap);
+  color: var(--paper);
+}
+
+.app-header h1 {
+  font-size: 1.25rem;
+  margin: 0.25rem 0;
+}
+
+.app-header a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.status {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.status-lost {
+  background: var(--accent);
+  color: #1b1b1b;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+}
+
+.panel {
+  background: var(--paper);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.panel h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+button,
+input {
+  font: inherit;
+  min-height: 44px;
+  border-radius: 0.35rem;
+}
+
+button {
+  padding: 0 0.9rem;
+  border: 1px solid #555;
+  background: #fff;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+button.primary {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #fff;
+}
+
+button[aria-pressed='true'] {
+  outline: 3px solid var(--accent);
+}
+
+input {
+  padding: 0 0.6rem;
+  border: 1px solid #888;
+  min-width: 0;
+  width: 100%;
+}
+
+.error {
+  color: var(--red);
+  margin: 0;
+  font-weight: 600;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #444;
+}
+
+.share-row {
+  display: flex;
+  gap: var(--gap);
+}
+
+.seats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+}
+
+.seat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+  padding: 0.4rem;
+  border: 1px solid #ccc;
+  border-radius: 0.35rem;
+}
+
+.seat-mine {
+  border-color: #1d4ed8;
+  border-width: 2px;
+}
+
+.seat-name {
+  font-weight: 600;
+  min-width: 3.5rem;
+}
+
+.seat-pseudo {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.seat-state {
+  font-size: 0.85rem;
+  color: #444;
+}
+
+/* --- game ------------------------------------------------------------------------------------------- */
+
+.game {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  color: var(--paper);
+}
+
+.game-info {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem var(--gap);
+  font-size: 0.9rem;
+}
+
+.game-info > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.score {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+}
+
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-areas:
+    '. top .'
+    'left center right'
+    '. bottom .';
+  gap: 0.25rem;
+  align-items: center;
+  justify-items: center;
+}
+
+.spot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 100%;
+  text-align: center;
+}
+
+.spot-name {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.spot-active .spot-name {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.badge {
+  font-size: 0.7rem;
+  opacity: 0.8;
+}
+
+.spot-top {
+  grid-area: top;
+}
+
+.spot-left {
+  grid-area: left;
+}
+
+.spot-right {
+  grid-area: right;
+}
+
+.spot-bottom {
+  grid-area: bottom;
+}
+
+.spot-center {
+  grid-area: center;
+  font-size: 0.8rem;
+  text-align: center;
+  min-width: 0;
+}
+
+.bids {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.turn {
+  margin: 0;
+  text-align: center;
+  font-weight: 600;
+}
+
+.last-move {
+  font-weight: 400;
+}
+
+.bid-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  background: var(--paper);
+  color: #1b1b1b;
+  padding: var(--gap);
+  border-radius: 0.5rem;
+}
+
+.bid-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.bid-row button {
+  min-width: 3.2rem;
+  padding: 0 0.5rem;
+}
+
+.suit-button {
+  font-size: 1.4rem;
+  min-width: 3.2rem;
+}
+
+.suit-red {
+  color: var(--red);
+}
+
+.suit-black {
+  color: #1b1b1b;
+}
+
+.game-info .suit-black {
+  color: var(--paper);
+}
+
+/* Eight cards always fit: eight equal columns of the available width. */
+.hand {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+
+.card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 3.5rem;
+  aspect-ratio: 2 / 3;
+  min-height: 44px;
+  background: var(--paper);
+  border: 1px solid #999;
+  border-radius: 0.3rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+}
+
+.spot-card .card {
+  width: 2.6rem;
+}
+
+.card-empty {
+  visibility: hidden;
+}
+
+.card-red {
+  color: var(--red);
+}
+
+.card-black {
+  color: #1b1b1b;
+}
+
+.card-rank {
+  font-size: 1.05rem;
+}
+
+.card-suit {
+  font-size: 1.2rem;
+}
+
+.card-button:not(:disabled) {
+  border: 2px solid var(--accent);
+  transform: translateY(-0.2rem);
+}
+
+.card-button:disabled {
+  opacity: 0.6;
+}
+
+.deal-score {
+  overflow-wrap: anywhere;
+  background: var(--paper);
+  color: #1b1b1b;
+  border-radius: 0.5rem;
+  padding: var(--gap);
+}
+
+.deal-score h3 {
+  margin: 0 0 0.25rem;
+}
+
+.deal-score p {
+  margin: 0 0 0.25rem;
+}
+
+.deal-score table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.deal-score th,
+.deal-score td {
+  padding: 0.2rem 0.3rem;
+  text-align: right;
+}
+
+.deal-score th[scope='row'] {
+  text-align: left;
+  font-weight: 400;
+}

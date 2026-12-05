@@ -1,7 +1,17 @@
 // The only owner of the WebSocket (AD-15, AD-9): hello with the stored token, heartbeat, silence detection,
-// reconnection with the same token. Components never touch the socket: they read the store.
-import { parseServerMessage, type ClientMessage, type Hello } from './protocol';
-import { store as appStore, type ConnectionStatus, type Store } from './store';
+// reconnection with the same token, table commands. Components never touch the socket: they read the store and send
+// commands through `send`.
+import {
+  parseServerMessage,
+  type ClientMessage,
+  type CommandInput,
+  type Hello,
+  type Rejected,
+  type TableCommand,
+  type TableCreated,
+  type TableView,
+} from './protocol';
+import { store as appStore, type ConnectionStatus, type Store, type Versioned } from './store';
 
 /** Mirrors the server's `belote.app.Timing`. */
 export const HEARTBEAT_MS = 1_000;
@@ -37,28 +47,32 @@ export type KeyValueStorage = {
 };
 
 export type ConnectionDeps = {
-  store: Pick<Store, 'setConnectionStatus'>;
+  store: Pick<Store<Versioned, TableView>, 'setConnectionStatus' | 'applyTableView'>;
   openSocket: () => SocketLike;
   storage: KeyValueStorage;
   timers: Timers;
-  randomPseudo: () => string;
+  newCmdId: () => string;
 };
+
+/** What the screens hear besides views: a created table, or the refusal of one of their commands. */
+export type ConnectionEvent = TableCreated | (Rejected & { cmdId: string });
 
 export type Connection = {
-  start(): void;
+  /**
+   * Connects with `pseudo`, or with the stored one. Without either, the status becomes `needsPseudo` and nothing is
+   * opened: the pseudo screen calls `start` again with the typed pseudo.
+   */
+  start(pseudo?: string): void;
   stop(): void;
+  /**
+   * Sends a table command with a fresh `cmdId`, returned. Returns `null` when not connected: a command is never
+   * queued nor sent again after a reconnection (AD-14), the next view tells what happened.
+   */
+  send(command: CommandInput): string | null;
+  subscribe(listener: (event: ConnectionEvent) => void): () => void;
 };
 
-/** Until the pseudo screen (epic 3): `invité-` plus 4 random base36 characters. */
-export function provisionalPseudo(random: () => number = Math.random): string {
-  let suffix = '';
-  for (let i = 0; i < 4; i++) {
-    suffix += Math.floor(random() * 36).toString(36);
-  }
-  return `invité-${suffix}`;
-}
-
-export function createConnection({ store, openSocket, storage, timers, randomPseudo }: ConnectionDeps): Connection {
+export function createConnection({ store, openSocket, storage, timers, newCmdId }: ConnectionDeps): Connection {
   // Each socket is one generation. Callbacks from an older generation are ignored (client-side TimerToken).
   let generation = 0;
   let running = false;
@@ -68,8 +82,8 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
   let heartbeat: TimerId | null = null;
   let reconnectTimer: TimerId | null = null;
   let attempt = 0;
-  let provisional: string | null = null;
-  let helloPseudo: string | null = null; // the pseudo sent in the current socket's hello
+  let chosen: string | null = null; // the pseudo of this start(): typed, or the stored one
+  const listeners = new Set<(event: ConnectionEvent) => void>();
 
   function read(key: string): string | null {
     try {
@@ -92,11 +106,8 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
     store.setConnectionStatus(next);
   }
 
-  function pseudo(): string {
-    const stored = read(PSEUDO_KEY);
-    if (stored) return stored;
-    provisional ??= randomPseudo();
-    return provisional;
+  function emit(event: ConnectionEvent): void {
+    for (const listener of [...listeners]) listener(event);
   }
 
   function send(target: SocketLike, message: ClientMessage): void {
@@ -121,7 +132,6 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
     if (heartbeat !== null) timers.clearInterval(heartbeat);
     if (reconnectTimer !== null) timers.clearTimeout(reconnectTimer);
     silenceTimer = heartbeat = reconnectTimer = null;
-    helloPseudo = null;
     const old = socket;
     socket = null;
     if (old !== null) {
@@ -152,8 +162,7 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
     switch (message.type) {
       case 'welcome': {
         if (read(TOKEN_KEY) !== message.sessionToken) write(TOKEN_KEY, message.sessionToken);
-        const used = helloPseudo ?? pseudo();
-        if (read(PSEUDO_KEY) !== used) write(PSEUDO_KEY, used);
+        if (chosen !== null && read(PSEUDO_KEY) !== chosen) write(PSEUDO_KEY, chosen);
         attempt = 0;
         setStatus('connected');
         if (heartbeat === null) {
@@ -164,11 +173,20 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
         return;
       }
       case 'rejected':
-        if (message.code === 'PSEUDO_TAKEN' && message.cmdId === undefined && status !== 'connected') {
+        if (message.cmdId !== undefined) {
+          emit({ ...message, cmdId: message.cmdId });
+        } else if (message.code === 'PSEUDO_TAKEN' && status !== 'connected') {
           teardown();
           running = false;
-          setStatus('rejected'); // terminal until a later screen restarts the connection
+          chosen = null;
+          setStatus('rejected'); // the pseudo screen comes back, with « pseudo déjà pris »
         }
+        return;
+      case 'tableCreated':
+        emit(message);
+        return;
+      case 'tableView':
+        store.applyTableView(message.seat ?? null, message);
         return;
       case 'ping':
         return;
@@ -192,8 +210,7 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
     current.onopen = () => {
       if (gen !== generation) return;
       const token = read(TOKEN_KEY);
-      const sent = pseudo();
-      helloPseudo = sent;
+      const sent = chosen ?? '';
       const hello: Hello = token
         ? { type: 'hello', pseudo: sent, sessionToken: token, watchSeats: [] }
         : { type: 'hello', pseudo: sent, watchSeats: [] };
@@ -211,8 +228,14 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
   }
 
   return {
-    start() {
+    start(pseudo) {
       if (running) return;
+      const typed = pseudo?.trim();
+      chosen = typed || read(PSEUDO_KEY) || null;
+      if (chosen === null) {
+        setStatus('needsPseudo');
+        return;
+      }
       running = true;
       attempt = 0;
       connect(true);
@@ -220,6 +243,18 @@ export function createConnection({ store, openSocket, storage, timers, randomPse
     stop() {
       running = false;
       teardown();
+    },
+    send(command) {
+      if (status !== 'connected' || socket === null) return null;
+      const cmdId = newCmdId();
+      send(socket, { ...command, cmdId } as TableCommand);
+      return cmdId;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }
@@ -243,9 +278,16 @@ export const connection: Connection = createConnection({
     setInterval: (callback, ms) => window.setInterval(callback, ms),
     clearInterval: (id) => window.clearInterval(id as number),
   },
-  randomPseudo: () => {
-    const values = window.crypto.getRandomValues(new Uint32Array(4));
-    let i = 0;
-    return provisionalPseudo(() => values[i++] / 2 ** 32);
-  },
+  newCmdId: nextCmdId,
 });
+
+let cmdPrefix: string | null = null;
+let cmdCounter = 0;
+
+/** Unique within this page: a random prefix drawn on first use, then a counter. */
+function nextCmdId(): string {
+  cmdPrefix ??= Array.from(window.crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, '0')).join(
+    '',
+  );
+  return `${cmdPrefix}-${++cmdCounter}`;
+}

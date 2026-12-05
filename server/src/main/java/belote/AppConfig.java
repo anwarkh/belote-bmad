@@ -1,8 +1,12 @@
 package belote;
 
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.function.LongSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +21,7 @@ import belote.app.Clock;
 import belote.app.ExecutorScheduler;
 import belote.app.Scheduler;
 import belote.app.lobby.LobbyActor;
+import belote.app.table.TableIds;
 import belote.app.store.SnapshotStore.LoadedSnapshots;
 import belote.app.store.StoreException;
 
@@ -48,10 +53,20 @@ public class AppConfig {
         return new ExecutorScheduler();
     }
 
-    /** Started on creation. Stopped and drained by the {@link ShutdownSequence}, not by bean destruction. */
+    /** Draws the seed of each new game (AD-12): {@code SecureRandom} in production. */
     @Bean
-    public LobbyActor lobbyActor(Clock clock, Scheduler scheduler) {
-        LobbyActor lobby = new LobbyActor(clock, scheduler);
+    public LongSupplier gameSeeds() {
+        SecureRandom random = new SecureRandom();
+        return random::nextLong;
+    }
+
+    /**
+     * Started on creation. Stopped and drained by the {@link ShutdownSequence}, not by bean destruction, as are the
+     * table actors it creates.
+     */
+    @Bean
+    public LobbyActor lobbyActor(Clock clock, Scheduler scheduler, LongSupplier gameSeeds) {
+        LobbyActor lobby = new LobbyActor(clock, scheduler, TableIds::newId, gameSeeds);
         lobby.start();
         return lobby;
     }
@@ -75,8 +90,16 @@ public class AppConfig {
         return store;
     }
 
+    /**
+     * The drain stops the actor beans (the lobby), then the tables of the lobby's current directory: table actors are
+     * not beans.
+     */
     @Bean
-    public ShutdownSequence shutdownSequence(ObjectProvider<Actor<?>> actors, SqliteStore store) {
-        return new ShutdownSequence(() -> actors.orderedStream().toList(), store, ACTOR_DRAIN_DEADLINE);
+    public ShutdownSequence shutdownSequence(ObjectProvider<Actor<?>> actors, LobbyActor lobby, SqliteStore store) {
+        return new ShutdownSequence(() -> {
+            List<Actor<?>> all = new ArrayList<>(actors.orderedStream().toList());
+            all.addAll(lobby.tables().actors());
+            return all;
+        }, store, ACTOR_DRAIN_DEADLINE);
     }
 }

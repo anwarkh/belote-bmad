@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -18,8 +19,15 @@ import belote.app.Scheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
 import belote.app.lobby.LobbyMessage.ConnectionLost;
+import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
+import belote.app.lobby.LobbyMessage.SeatReleased;
 import belote.app.lobby.LobbyMessage.SessionExpired;
+import belote.app.lobby.LobbyMessage.TakeSeat;
+import belote.app.table.TableActor;
+import belote.app.table.TableDirectory;
+import belote.app.table.TableIds;
+import belote.app.table.TableMessage;
 
 /**
  * Owner of the sessions and of pseudo uniqueness (AD-7, AD-8). A session is bound to its token; connections are only
@@ -28,29 +36,61 @@ import belote.app.lobby.LobbyMessage.SessionExpired;
  *
  * <p>Presence detection belongs to the WebSocket adapter (AD-9): the lobby arms no presence timer, it only learns
  * of lost connections through {@link ConnectionLost}. Logs carry the {@code connId} only, never a pseudo or token.
+ *
+ * <p>It also owns the registry of table actors and the relation session → at most one table (AD-8). It creates and
+ * starts each {@link TableActor}, then publishes a new immutable {@link TableDirectory}, read by the WebSocket adapter
+ * through {@link #tables()} to route table commands. An arrival at a table reserves the session for that table before
+ * the table confirms; a refusal releases it.
  */
 public final class LobbyActor extends Actor<LobbyMessage> {
 
     public static final String PSEUDO_TAKEN = "PSEUDO_TAKEN";
+    public static final String UNKNOWN_TABLE = "UNKNOWN_TABLE";
+    /** A command from a token the lobby does not know: a protocol error, as the adapter only sends after welcome. */
+    public static final String BAD_MESSAGE = "BAD_MESSAGE";
 
     private static final Logger log = LoggerFactory.getLogger(LobbyActor.class);
 
     private final Clock clock;
     private final Scheduler scheduler;
     private final Supplier<String> tokens;
+    private final Supplier<String> tableIds;
+    private final LongSupplier seeds;
 
     private final Map<String, Session> sessionsByToken = new HashMap<>();
     private final Map<String, Session> sessionsByPseudoKey = new HashMap<>();
+    /** Session token → the table it is seated at or reserved for. Kept apart from sessions, which may expire. */
+    private final Map<String, String> tableByToken = new HashMap<>();
+    /** Written by the lobby's thread only, read by any thread: each value is immutable. */
+    private volatile TableDirectory tables = TableDirectory.EMPTY;
 
-    public LobbyActor(Clock clock, Scheduler scheduler) {
-        this(clock, scheduler, SessionTokens::newToken);
+    /**
+     * @param tableIds draws the id of each new table
+     * @param seeds    draws the seed of each new game, handed to every table
+     */
+    public LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tableIds, LongSupplier seeds) {
+        this(clock, scheduler, SessionTokens::newToken, tableIds, seeds);
     }
 
     LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tokens) {
+        this(clock, scheduler, tokens, TableIds::newId, () -> {
+            throw new IllegalStateException("no seed supplier");
+        });
+    }
+
+    LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tokens, Supplier<String> tableIds,
+            LongSupplier seeds) {
         super("lobby");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.tokens = Objects.requireNonNull(tokens, "tokens");
+        this.tableIds = Objects.requireNonNull(tableIds, "tableIds");
+        this.seeds = Objects.requireNonNull(seeds, "seeds");
+    }
+
+    /** The current immutable copy of the table registry (AD-8). Safe to call from any thread. */
+    public TableDirectory tables() {
+        return tables;
     }
 
     /** Pseudo identity: Unicode NFC, case-insensitive, after trimming spaces. */
@@ -64,7 +104,46 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             case Hello hello -> onHello(hello);
             case ConnectionLost lost -> onConnectionLost(lost);
             case SessionExpired expired -> onSessionExpired(expired);
+            case CreateTable create -> onCreateTable(create);
+            case TakeSeat take -> onTakeSeat(take);
+            case SeatReleased released -> tableByToken.remove(released.sessionToken(), released.tableId());
         }
+    }
+
+    private void onCreateTable(CreateTable create) {
+        if (!sessionsByToken.containsKey(create.sessionToken())) {
+            create.reply().rejected(create.cmdId(), BAD_MESSAGE);
+            return;
+        }
+        String tableId = tableIds.get();
+        TableActor table = new TableActor(tableId, seeds);
+        table.start();
+        tables = tables.with(table); // published before the reply, so the creator can open it at once
+        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("tables", tables.size()).log("table created");
+        create.reply().created(create.cmdId(), tableId);
+    }
+
+    private void onTakeSeat(TakeSeat take) {
+        Session session = sessionsByToken.get(take.sessionToken());
+        if (session == null) {
+            take.sink().rejected(take.cmdId(), BAD_MESSAGE);
+            return;
+        }
+        TableActor table = tables.find(take.tableId()).orElse(null);
+        if (table == null) {
+            take.sink().rejected(take.cmdId(), UNKNOWN_TABLE);
+            return;
+        }
+        if (tableByToken.containsKey(session.token)) {
+            // One table per session (AD-8), whether it is this one or another; entry 6 lets a player leave.
+            take.sink().rejected(take.cmdId(), TableActor.ALREADY_SEATED);
+            return;
+        }
+        tableByToken.put(session.token, take.tableId());
+        String token = session.token;
+        String tableId = take.tableId();
+        table.tell(new TableMessage.TakeSeat(take.cmdId(), token, session.pseudo, take.seat(), take.connId(),
+                take.sink(), () -> tell(new SeatReleased(token, tableId))));
     }
 
     private void onHello(Hello hello) {
@@ -133,7 +212,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
 
     /**
      * Mutable session state, confined to the lobby's thread. {@code pseudo} is kept as typed (trimmed) for the lobby
-     * view (epic 3); uniqueness uses its case-insensitive {@code pseudoKey}.
+     * view and the table seats (epic 3); uniqueness uses its case-insensitive {@code pseudoKey}.
      */
     private static final class Session {
 

@@ -13,10 +13,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import belote.adapters.ws.protocol.Messages.CreateTable;
 import belote.adapters.ws.protocol.Messages.Hello;
 import belote.adapters.ws.protocol.Messages.Message;
+import belote.adapters.ws.protocol.Messages.OpenTable;
+import belote.adapters.ws.protocol.Messages.Pass;
 import belote.adapters.ws.protocol.Messages.Ping;
+import belote.adapters.ws.protocol.Messages.PlaceBid;
+import belote.adapters.ws.protocol.Messages.PlayCard;
 import belote.adapters.ws.protocol.Messages.Rejected;
+import belote.adapters.ws.protocol.Messages.SetReady;
+import belote.adapters.ws.protocol.Messages.TableCreated;
+import belote.adapters.ws.protocol.Messages.TableView;
+import belote.adapters.ws.protocol.Messages.TakeSeat;
 import belote.adapters.ws.protocol.Messages.Welcome;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -27,13 +36,38 @@ class FixturesRoundTripTest {
 
     private static final ObjectMapper MAPPER = JsonMapper.builder().build();
 
-    private static final Map<String, Class<? extends Message>> EXPECTED = Map.of(
-            "hello.json", Hello.class,
-            "hello-with-token.json", Hello.class,
-            "welcome.json", Welcome.class,
-            "ping.json", Ping.class,
-            "rejected.json", Rejected.class,
-            "rejected-pseudo-taken.json", Rejected.class);
+    private static final Map<String, Class<? extends Message>> EXPECTED = Map.ofEntries(
+            Map.entry("hello.json", Hello.class),
+            Map.entry("hello-with-token.json", Hello.class),
+            Map.entry("welcome.json", Welcome.class),
+            Map.entry("ping.json", Ping.class),
+            Map.entry("rejected.json", Rejected.class),
+            Map.entry("rejected-pseudo-taken.json", Rejected.class),
+            Map.entry("create-table.json", CreateTable.class),
+            Map.entry("table-created.json", TableCreated.class),
+            Map.entry("open-table.json", OpenTable.class),
+            Map.entry("take-seat.json", TakeSeat.class),
+            Map.entry("set-ready.json", SetReady.class),
+            Map.entry("place-bid.json", PlaceBid.class),
+            Map.entry("pass.json", Pass.class),
+            Map.entry("play-card.json", PlayCard.class),
+            Map.entry("table-view-watcher.json", TableView.class),
+            Map.entry("table-view-bidding.json", TableView.class),
+            Map.entry("table-view-playing.json", TableView.class),
+            Map.entry("table-view-deal-over.json", TableView.class),
+            Map.entry("rejected-unknown-table.json", Rejected.class),
+            Map.entry("rejected-seat-taken.json", Rejected.class),
+            Map.entry("rejected-already-seated.json", Rejected.class),
+            Map.entry("rejected-not-your-seat.json", Rejected.class),
+            Map.entry("rejected-game-started.json", Rejected.class),
+            Map.entry("rejected-no-game.json", Rejected.class),
+            Map.entry("rejected-not-your-turn.json", Rejected.class),
+            Map.entry("rejected-illegal-bid.json", Rejected.class),
+            Map.entry("rejected-illegal-card.json", Rejected.class),
+            Map.entry("rejected-wrong-phase.json", Rejected.class));
+
+    /** Field names that would leak hidden information (AD-6): other hands, the seed, the Rng state. */
+    private static final List<String> HIDDEN_FIELDS = List.of("hands", "seed", "dealSeed", "rngCounter", "tricks");
 
     static Path fixturesDir() {
         return Path.of(System.getProperty("fixtures.dir", "../protocol/fixtures"));
@@ -65,5 +99,26 @@ class FixturesRoundTripTest {
         JsonNode expected = MAPPER.readTree(json);
         JsonNode actual = MAPPER.readTree(MAPPER.writeValueAsString(message));
         assertThat(actual).isEqualTo(expected);
+    }
+
+    /**
+     * AD-6: a seat's view holds only that seat's hand (at most 8 cards, no other hand, no seed); a watcher's view has
+     * neither {@code seat} nor {@code game}.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fixtures")
+    void tableViewsHoldOnlyTheirSeatsHand(Path fixture) throws IOException {
+        JsonNode view = MAPPER.readTree(Files.readString(fixture));
+        if (!"tableView".equals(view.get("type").asString())) {
+            return;
+        }
+        assertThat(view.has("game")).as("game iff seat").isEqualTo(view.has("seat"));
+        for (String hidden : HIDDEN_FIELDS) {
+            assertThat(view.findValues(hidden)).as(hidden).isEmpty();
+        }
+        assertThat(view.findValues("hand")).hasSizeLessThanOrEqualTo(1);
+        if (view.has("game")) {
+            assertThat(view.get("game").get("hand").size()).isLessThanOrEqualTo(8);
+        }
     }
 }

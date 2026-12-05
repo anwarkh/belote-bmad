@@ -18,15 +18,39 @@ public final class Messages {
 
     public enum Seat { N, E, S, W }
 
+    /** Suit codes of the card convention: spades, hearts, diamonds, clubs. */
+    public enum Suit { S, H, D, C }
+
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "type")
     @JsonSubTypes({
             @JsonSubTypes.Type(Hello.class),
             @JsonSubTypes.Type(Welcome.class),
             @JsonSubTypes.Type(Ping.class),
-            @JsonSubTypes.Type(Rejected.class)
+            @JsonSubTypes.Type(Rejected.class),
+            @JsonSubTypes.Type(CreateTable.class),
+            @JsonSubTypes.Type(TableCreated.class),
+            @JsonSubTypes.Type(OpenTable.class),
+            @JsonSubTypes.Type(TakeSeat.class),
+            @JsonSubTypes.Type(SetReady.class),
+            @JsonSubTypes.Type(PlaceBid.class),
+            @JsonSubTypes.Type(Pass.class),
+            @JsonSubTypes.Type(PlayCard.class),
+            @JsonSubTypes.Type(TableView.class)
     })
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public sealed interface Message permits Hello, Welcome, Ping, Rejected {
+    public sealed interface Message permits Hello, Welcome, Ping, Rejected, Command, TableCreated, TableView {
+    }
+
+    /** A client command (AD-6): it carries a client-chosen {@code cmdId}, echoed by its {@code rejected}. */
+    public sealed interface Command extends Message permits CreateTable, OpenTable, SeatCommand {
+        String cmdId();
+    }
+
+    /** A command addressed to one seat of one table (AD-13). */
+    public sealed interface SeatCommand extends Command permits TakeSeat, SetReady, PlaceBid, Pass, PlayCard {
+        String tableId();
+
+        Seat seat();
     }
 
     /** Client to server, first message of every connection. {@code sessionToken} is absent on a first visit. */
@@ -47,6 +71,55 @@ public final class Messages {
     /** Refusal. {@code cmdId} is absent when the refused message carried none. */
     @JsonTypeName("rejected")
     public record Rejected(String cmdId, String code) implements Message {
+    }
+
+    /** Client to server: create a table. Answered by {@code tableCreated}. */
+    @JsonTypeName("createTable")
+    public record CreateTable(String cmdId) implements Command {
+    }
+
+    /** Server to client: the table asked for by {@code cmdId} exists. */
+    @JsonTypeName("tableCreated")
+    public record TableCreated(String cmdId, String tableId) implements Message {
+    }
+
+    /** Client to server: follow a table, by its link. Answered by a {@code tableView}. */
+    @JsonTypeName("openTable")
+    public record OpenTable(String cmdId, String tableId) implements Command {
+    }
+
+    /** Client to server: sit at a free seat. */
+    @JsonTypeName("takeSeat")
+    public record TakeSeat(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server: the seat says Prêt. */
+    @JsonTypeName("setReady")
+    public record SetReady(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server: bid {@code value} (90 to 180, or 250 for the capot) with {@code trump}. */
+    @JsonTypeName("placeBid")
+    public record PlaceBid(String cmdId, String tableId, Seat seat, Integer value, Suit trump) implements SeatCommand {
+    }
+
+    /** Client to server: pass during bidding. */
+    @JsonTypeName("pass")
+    public record Pass(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server: play {@code card}, a card code such as {@code JH}, without declaring anything. */
+    @JsonTypeName("playCard")
+    public record PlayCard(String cmdId, String tableId, Seat seat, String card) implements SeatCommand {
+    }
+
+    /**
+     * Server to client: a full view of a table (AD-6). A seat's view carries {@code seat} and, once the game has
+     * started, {@code game} with that seat's hand only; a watcher's view has neither.
+     */
+    @JsonTypeName("tableView")
+    public record TableView(String tableId, long version, Seat seat, List<TableViews.SeatInfo> seats,
+            TableViews.Game game) implements Message {
     }
 
     public static String typeOf(Message message) {

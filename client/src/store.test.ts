@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createStore } from './store';
 
+const view = (version: number, tableId = 't-1') => ({ version, tableId });
+
 describe('store', () => {
   it('starts connecting with no view held', () => {
     const store = createStore();
-    expect(store.getSnapshot()).toEqual({ lobbyView: null, tableViews: {}, connectionStatus: 'connecting' });
+    expect(store.getSnapshot()).toEqual({
+      lobbyView: null,
+      tableViews: {},
+      watcherView: null,
+      connectionStatus: 'connecting',
+    });
   });
 
   it('takes a first view and notifies subscribers', () => {
@@ -13,10 +20,10 @@ describe('store', () => {
     store.subscribe(listener);
 
     expect(store.applyLobbyView({ version: 1 })).toBe(true);
-    expect(store.applyTableView('S', { version: 1 })).toBe(true);
+    expect(store.applyTableView('S', view(1))).toBe(true);
 
     expect(store.getSnapshot().lobbyView).toEqual({ version: 1 });
-    expect(store.getSnapshot().tableViews).toEqual({ S: { version: 1 } });
+    expect(store.getSnapshot().tableViews).toEqual({ S: view(1) });
     expect(listener).toHaveBeenCalledTimes(2);
   });
 
@@ -39,18 +46,65 @@ describe('store', () => {
 
   it('keeps one version per seat', () => {
     const store = createStore();
-    store.applyTableView('S', { version: 7 });
+    store.applyTableView('S', view(7));
 
-    expect(store.applyTableView('N', { version: 1 })).toBe(true);
-    expect(store.applyTableView('S', { version: 7 })).toBe(false);
-    expect(store.applyTableView('S', { version: 8 })).toBe(true);
-    expect(store.getSnapshot().tableViews).toEqual({ N: { version: 1 }, S: { version: 8 } });
+    expect(store.applyTableView('N', view(1))).toBe(true);
+    expect(store.applyTableView('S', view(7))).toBe(false);
+    expect(store.applyTableView('S', view(8))).toBe(true);
+    expect(store.getSnapshot().tableViews).toEqual({ N: view(1), S: view(8) });
+  });
+
+  it('the watcher slot follows the same version rule', () => {
+    const store = createStore();
+
+    expect(store.applyTableView(null, view(3))).toBe(true);
+    expect(store.applyTableView(null, view(3))).toBe(false);
+    expect(store.applyTableView(null, view(2))).toBe(false);
+    expect(store.applyTableView(null, view(4))).toBe(true);
+    expect(store.getSnapshot().watcherView).toEqual(view(4));
+  });
+
+  it('a seat view drops the watcher view of the same table', () => {
+    const store = createStore();
+    store.applyTableView(null, view(3));
+
+    expect(store.applyTableView('E', view(4))).toBe(true);
+    expect(store.getSnapshot().watcherView).toBeNull();
+    expect(store.getSnapshot().tableViews).toEqual({ E: view(4) });
+  });
+
+  it('a view of another table drops every view of the previous one, whatever its version', () => {
+    const store = createStore();
+    store.applyTableView('S', view(40, 'old'));
+    store.applyTableView('N', view(41, 'old'));
+
+    expect(store.applyTableView(null, view(1, 'new'))).toBe(true);
+    expect(store.getSnapshot().tableViews).toEqual({});
+    expect(store.getSnapshot().watcherView).toEqual(view(1, 'new'));
+
+    expect(store.applyTableView('W', view(2, 'other'))).toBe(true);
+    expect(store.getSnapshot().watcherView).toBeNull();
+    expect(store.getSnapshot().tableViews).toEqual({ W: view(2, 'other') });
+  });
+
+  it('clearTableViews drops every table view and notifies once', () => {
+    const store = createStore();
+    store.applyTableView('S', view(1));
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.clearTableViews();
+    store.clearTableViews();
+
+    expect(store.getSnapshot().tableViews).toEqual({});
+    expect(store.getSnapshot().watcherView).toBeNull();
+    expect(listener).toHaveBeenCalledOnce();
   });
 
   it('replaces an immutable snapshot on change', () => {
     const store = createStore();
     const before = store.getSnapshot();
-    store.applyTableView('E', { version: 1 });
+    store.applyTableView('E', view(1));
     const after = store.getSnapshot();
 
     expect(after).not.toBe(before);

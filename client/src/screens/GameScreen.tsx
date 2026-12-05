@@ -1,0 +1,261 @@
+import { useState, type ReactNode } from 'react';
+import { connection } from '../connection';
+import {
+  actionText,
+  bidValueLabel,
+  lineText,
+  SEAT_NAMES,
+  SUIT_NAMES,
+  SUIT_SYMBOLS,
+} from '../labels';
+import type { Game, LegalAction, Seat, Suit, TableView, TrickInfo } from '../protocol';
+import { SUITS } from '../protocol';
+import { Card } from './Card';
+
+/** Seats around the table as seen from `seat` (display only): turn order N → W → S → E is counter-clockwise. */
+const NEXT: Record<Seat, Seat> = { N: 'W', W: 'S', S: 'E', E: 'N' };
+
+/** Display order of a hand: suits alternating colours, ranks from 7 to ace. Not a rule: the server judges. */
+const SUIT_ORDER: Suit[] = ['S', 'H', 'C', 'D'];
+const RANK_ORDER = '789TJQKA';
+
+function sortHand(hand: string[]): string[] {
+  return [...hand].sort(
+    (a, b) =>
+      SUIT_ORDER.indexOf(a[1] as Suit) - SUIT_ORDER.indexOf(b[1] as Suit) ||
+      RANK_ORDER.indexOf(a[0]) - RANK_ORDER.indexOf(b[0]),
+  );
+}
+
+type GameScreenProps = {
+  view: TableView;
+  seat: Seat;
+  game: Game;
+  error: ReactNode;
+  onAction: () => void;
+};
+
+/**
+ * One seat's game. Every button is one entry of `legalActions` (AD-2): the client computes no legality, it only
+ * groups the legal bids by trump.
+ */
+export function GameScreen({ view, seat, game, error, onAction }: GameScreenProps) {
+  const pseudo = (s: Seat) => view.seats.find((info) => info.seat === s)?.pseudo ?? SEAT_NAMES[s];
+  const right = NEXT[seat];
+  const top = NEXT[right];
+  const left = NEXT[top];
+  const myTurn = game.legalActions.length > 0;
+
+  function send(action: LegalAction) {
+    onAction();
+    const base = { tableId: view.tableId, seat };
+    switch (action.kind) {
+      case 'pass':
+        connection.send({ type: 'pass', ...base });
+        return;
+      case 'bid':
+        connection.send({ type: 'placeBid', ...base, value: action.value, trump: action.trump });
+        return;
+      case 'playCard':
+        connection.send({ type: 'playCard', ...base, card: action.card });
+        return;
+    }
+  }
+
+  const playable = new Set(game.legalActions.flatMap((a) => (a.kind === 'playCard' ? [a.card] : [])));
+  const shownTrick = game.currentTrick ?? (game.phase === 'PLAYING' ? game.recent.lastTrick : undefined);
+  const trickIsLast = game.currentTrick === undefined && shownTrick !== undefined;
+  const nsMine = seat === 'N' || seat === 'S';
+
+  return (
+    <section className="game">
+      <header className="game-info">
+        <div>
+          {game.contract ? (
+            <>
+              Contrat : <strong>{bidValueLabel(game.contract.value)}</strong>{' '}
+              <Trump suit={game.contract.trump} /> par {pseudo(game.contract.taker)}
+            </>
+          ) : (
+            'Enchères'
+          )}
+        </div>
+        <div className="score">
+          <span>
+            Nord-Sud{nsMine ? ' (vous)' : ''} : <strong>{game.score.ns}</strong>
+          </span>
+          <span>
+            Est-Ouest{nsMine ? '' : ' (vous)'} : <strong>{game.score.ew}</strong>
+          </span>
+        </div>
+      </header>
+
+      <div className="board">
+        <SeatSpot className="spot-top" name={pseudo(top)} seat={top} game={game} trick={shownTrick} />
+        <SeatSpot className="spot-left" name={pseudo(left)} seat={left} game={game} trick={shownTrick} />
+        <div className="spot-center">
+          {trickIsLast ? 'dernier pli' : game.phase === 'BIDDING' ? <Bids game={game} /> : null}
+        </div>
+        <SeatSpot className="spot-right" name={pseudo(right)} seat={right} game={game} trick={shownTrick} />
+        <SeatSpot className="spot-bottom" name={`${pseudo(seat)} (vous)`} seat={seat} game={game} trick={shownTrick} />
+      </div>
+
+      <p className="turn" role="status">
+        {game.phase === 'DEAL_OVER' || game.phase === 'GAME_OVER'
+          ? 'Donne terminée'
+          : myTurn
+            ? game.phase === 'BIDDING'
+              ? 'À vous de parler'
+              : 'À vous de jouer'
+            : `À ${game.toAct.map(pseudo).join(', ')} de ${game.phase === 'BIDDING' ? 'parler' : 'jouer'}`}
+        {game.recent.lastMove && game.phase !== 'DEAL_OVER' && (
+          <span className="last-move"> — {actionText(game.recent.lastMove.seat, game.recent.lastMove.action)}</span>
+        )}
+      </p>
+      {error}
+
+      {game.phase === 'BIDDING' && myTurn && <BidPanel legal={game.legalActions} onSend={send} />}
+      {game.recent.dealResult && game.phase !== 'BIDDING' && game.phase !== 'PLAYING' && (
+        <DealScore game={game} pseudo={pseudo} />
+      )}
+
+      <div className="hand" aria-label="Votre main">
+        {sortHand(game.hand).map((card) => (
+          <Card
+            key={card}
+            card={card}
+            playable={playable.has(card)}
+            onPlay={playable.has(card) ? () => send({ kind: 'playCard', card }) : undefined}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Trump({ suit }: { suit: Suit }) {
+  return (
+    <span className={suit === 'H' || suit === 'D' ? 'suit-red' : 'suit-black'} aria-label={SUIT_NAMES[suit]}>
+      {SUIT_SYMBOLS[suit]}
+    </span>
+  );
+}
+
+type SeatSpotProps = { className: string; name: string; seat: Seat; game: Game; trick: TrickInfo | undefined };
+
+function SeatSpot({ className, name, seat, game, trick }: SeatSpotProps) {
+  const card = trick?.plays.find((play) => play.seat === seat)?.card;
+  const toAct = game.toAct.includes(seat);
+  return (
+    <div className={`spot ${className}${toAct ? ' spot-active' : ''}`}>
+      <span className="spot-name">
+        {name}
+        {game.dealer === seat && <span className="badge"> donneur</span>}
+      </span>
+      <span className="spot-card">{card ? <Card card={card} /> : <span className="card card-empty" />}</span>
+    </div>
+  );
+}
+
+function Bids({ game }: { game: Game }) {
+  if (game.bids.length === 0) return <span>Aucune enchère</span>;
+  return (
+    <ol className="bids">
+      {game.bids.map((bid, i) => (
+        <li key={i}>
+          {SEAT_NAMES[bid.seat]} : {bidValueLabel(bid.value)} <Trump suit={bid.trump} />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Pass, then the legal bids grouped by trump: pick a trump, then a value. */
+function BidPanel({ legal, onSend }: { legal: LegalAction[]; onSend: (action: LegalAction) => void }) {
+  const bids = legal.flatMap((a) => (a.kind === 'bid' ? [a] : []));
+  const trumps = SUITS.filter((s) => bids.some((b) => b.trump === s));
+  const [chosen, setChosen] = useState<Suit | null>(null);
+  const trump = chosen !== null && trumps.includes(chosen) ? chosen : null;
+  const pass = legal.find((a) => a.kind === 'pass');
+
+  return (
+    <div className="bid-panel">
+      {pass && (
+        <button type="button" onClick={() => onSend(pass)}>
+          Passer
+        </button>
+      )}
+      {trumps.length > 0 && (
+        <div className="bid-row" role="group" aria-label="Atout">
+          {trumps.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={`suit-button ${s === 'H' || s === 'D' ? 'suit-red' : 'suit-black'}`}
+              aria-pressed={s === trump}
+              aria-label={SUIT_NAMES[s]}
+              onClick={() => setChosen(s)}
+            >
+              {SUIT_SYMBOLS[s]}
+            </button>
+          ))}
+        </div>
+      )}
+      {trump !== null && (
+        <div className="bid-row" role="group" aria-label="Valeur">
+          {bids
+            .filter((b) => b.trump === trump)
+            .map((b) => (
+              <button key={b.value} type="button" onClick={() => onSend(b)}>
+                {bidValueLabel(b.value)}
+              </button>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DealScore({ game, pseudo }: { game: Game; pseudo: (seat: Seat) => string }) {
+  const result = game.recent.dealResult!;
+  return (
+    <div className="deal-score" role="region" aria-label="Décompte de la donne">
+      <h3>{lineText(result)}</h3>
+      <p>
+        Contrat {bidValueLabel(result.contract.value)} <Trump suit={result.contract.trump} /> de{' '}
+        {pseudo(result.contract.taker)}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" />
+            <th scope="col">Nord-Sud</th>
+            <th scope="col">Est-Ouest</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Points des plis</th>
+            <td>{result.ns.cardPoints}</td>
+            <td>{result.ew.cardPoints}</td>
+          </tr>
+          <tr>
+            <th scope="row">Belote</th>
+            <td>{result.ns.belote}</td>
+            <td>{result.ew.belote}</td>
+          </tr>
+          <tr>
+            <th scope="row">Points marqués</th>
+            <td>{result.ns.points}</td>
+            <td>{result.ew.points}</td>
+          </tr>
+          <tr>
+            <th scope="row">Score</th>
+            <td>{game.score.ns}</td>
+            <td>{game.score.ew}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}

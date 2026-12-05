@@ -13,6 +13,7 @@ import java.net.http.WebSocketHandshakeException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -262,6 +263,137 @@ class GameWebSocketTest {
         }
         logs.lines().filter(line -> line.contains("GameWebSocketHandler") || line.contains("LobbyActor"))
                 .forEach(line -> assertThat(line.strip()).startsWith("{").endsWith("}"));
+    }
+
+    @Test
+    void fourConnectionsCreateOpenSitGetReadyAndPlayADealToItsScore() throws Exception {
+        List<String> seats = List.of("N", "E", "S", "W");
+        List<Client> players = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Client player = connect();
+            player.send(hello("hello.json", uniquePseudo()));
+            assertThat(player.next().get("type").asString()).isEqualTo("welcome");
+            players.add(player);
+        }
+        Client creator = players.getFirst();
+        creator.send(command("create-table.json", null, null));
+        JsonNode created = creator.next();
+        assertThat(fieldNames(created)).isEqualTo(fieldNames(MAPPER.readTree(fixture("table-created.json"))));
+        String tableId = created.get("tableId").asString();
+
+        for (Client player : players) {
+            player.send(command("open-table.json", tableId, null));
+            JsonNode view = player.next();
+            assertThat(view.get("type").asString()).isEqualTo("tableView");
+            assertThat(view.has("seat")).isFalse();
+            assertThat(view.has("game")).isFalse();
+        }
+        for (int i = 0; i < 4; i++) {
+            players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
+            List<JsonNode> views = nextViews(players);
+            assertThat(views.get(i).get("seat").asString()).isEqualTo(seats.get(i));
+        }
+        players.getFirst().send(command("take-seat.json", tableId, "E"));
+        assertThat(players.getFirst().next()).isEqualTo(rejected("rejected-already-seated.json", "c-3"));
+
+        List<JsonNode> views = List.of();
+        for (int i = 0; i < 4; i++) {
+            players.get(i).send(command("set-ready.json", tableId, seats.get(i)));
+            views = nextViews(players);
+        }
+        Set<String> dealt = new HashSet<>();
+        for (JsonNode view : views) {
+            assertThat(view.get("game").get("phase").asString()).isEqualTo("BIDDING");
+            view.get("game").get("hand").forEach(card -> dealt.add(card.asString()));
+        }
+        assertThat(dealt).as("four disjoint hands of 8").hasSize(32);
+
+        boolean bidPlaced = false;
+        int moves = 0;
+        while (!"DEAL_OVER".equals(views.getFirst().get("game").get("phase").asString())) {
+            assertThat(moves++).isLessThan(100);
+            int actor = seats.indexOf(views.getFirst().get("game").get("toAct").get(0).asString());
+            JsonNode legal = views.get(actor).get("game").get("legalActions");
+            JsonNode action = null;
+            for (JsonNode candidate : legal) {
+                String kind = candidate.get("kind").asString();
+                if (kind.equals("playCard") || kind.equals(bidPlaced ? "pass" : "bid")) {
+                    action = candidate;
+                    break;
+                }
+            }
+            assertThat(action).as("an action among %s", legal).isNotNull();
+            ObjectNode play = (ObjectNode) MAPPER.readTree(switch (action.get("kind").asString()) {
+                case "bid" -> fixture("place-bid.json");
+                case "pass" -> fixture("pass.json");
+                default -> fixture("play-card.json");
+            });
+            play.put("tableId", tableId).put("seat", seats.get(actor)).put("cmdId", "m-" + moves);
+            if (action.has("value")) {
+                play.put("value", action.get("value").asInt()).put("trump", action.get("trump").asString());
+            }
+            if (action.has("card")) {
+                play.put("card", action.get("card").asString());
+            }
+            bidPlaced |= action.get("kind").asString().equals("bid");
+            players.get(actor).send(MAPPER.writeValueAsString(play));
+            views = nextViews(players);
+        }
+
+        JsonNode score = views.getFirst().get("game").get("score");
+        for (JsonNode view : views) {
+            assertThat(view.get("game").get("score")).isEqualTo(score);
+            assertThat(view.get("game").get("recent").has("dealResult")).isTrue();
+        }
+        players.get(1).send(command("pass.json", tableId, "E"));
+        assertThat(players.get(1).next()).isEqualTo(rejected("rejected-wrong-phase.json", "c-6"));
+    }
+
+    @Test
+    void tableCommandsNeedAWelcomeAndAKnownTable() throws Exception {
+        Client client = connect();
+        client.send(command("open-table.json", "nope", null));
+        assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+
+        client.send(hello("hello.json", uniquePseudo()));
+        client.next();
+        client.send(command("open-table.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-2"));
+        client.send(command("set-ready.json", "nope", "S"));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-4"));
+        client.send("{\"type\":\"playCard\",\"cmdId\":\"x\",\"tableId\":\"t\",\"seat\":\"S\",\"card\":\"ZZ\"}");
+        assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+    }
+
+    /** The next tableView of each client, in order; none may leak another hand or a seed (AD-6). */
+    private static List<JsonNode> nextViews(List<Client> clients) throws InterruptedException {
+        List<JsonNode> views = new ArrayList<>();
+        for (Client client : clients) {
+            JsonNode view = client.next();
+            assertThat(view.get("type").asString()).as("view").isEqualTo("tableView");
+            assertThat(view.findValues("seed")).isEmpty();
+            assertThat(view.findValues("hands")).isEmpty();
+            views.add(view);
+        }
+        return views;
+    }
+
+    /** A fixture command with its table and seat replaced; {@code null} keeps the fixture's value. */
+    private static String command(String fixture, String tableId, String seat) throws IOException {
+        ObjectNode node = (ObjectNode) MAPPER.readTree(fixture(fixture));
+        if (tableId != null) {
+            node.put("tableId", tableId);
+        }
+        if (seat != null) {
+            node.put("seat", seat);
+        }
+        return MAPPER.writeValueAsString(node);
+    }
+
+    private static JsonNode rejected(String fixture, String cmdId) throws IOException {
+        ObjectNode node = (ObjectNode) MAPPER.readTree(fixture(fixture));
+        node.put("cmdId", cmdId);
+        return node;
     }
 
     @Test
