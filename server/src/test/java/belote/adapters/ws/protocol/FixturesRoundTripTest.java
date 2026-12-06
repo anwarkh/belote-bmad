@@ -54,7 +54,9 @@ class FixturesRoundTripTest {
             Map.entry("table-view-watcher.json", TableView.class),
             Map.entry("table-view-bidding.json", TableView.class),
             Map.entry("table-view-playing.json", TableView.class),
-            Map.entry("table-view-deal-over.json", TableView.class),
+            Map.entry("table-view-pause-trick.json", TableView.class),
+            Map.entry("table-view-pause-deal-score.json", TableView.class),
+            Map.entry("table-view-game-over.json", TableView.class),
             Map.entry("table-view-auto-played.json", TableView.class),
             Map.entry("rejected-unknown-table.json", Rejected.class),
             Map.entry("rejected-seat-taken.json", Rejected.class),
@@ -65,7 +67,9 @@ class FixturesRoundTripTest {
             Map.entry("rejected-not-your-turn.json", Rejected.class),
             Map.entry("rejected-illegal-bid.json", Rejected.class),
             Map.entry("rejected-illegal-card.json", Rejected.class),
-            Map.entry("rejected-wrong-phase.json", Rejected.class));
+            Map.entry("rejected-wrong-phase.json", Rejected.class),
+            Map.entry("rejected-paused.json", Rejected.class),
+            Map.entry("rejected-game-over.json", Rejected.class));
 
     /** Field names that would leak hidden information (AD-6): other hands, the seed, the Rng state. */
     private static final List<String> HIDDEN_FIELDS = List.of("hands", "seed", "dealSeed", "rngCounter", "tricks");
@@ -143,6 +147,28 @@ class FixturesRoundTripTest {
         JsonNode remaining = game.get("turnRemainingMs");
         assertThat(remaining.propertyNames().stream().sorted().toList()).isEqualTo(toAct);
         remaining.values().forEach(ms -> assertThat(ms.isIntegralNumber() && ms.asLong() >= 0).isTrue());
+    }
+
+    /**
+     * AD-5: the two display pauses after the eighth trick come in a {@code DEAL_OVER} or {@code GAME_OVER} game,
+     * with no seat to act and no turn time; the game that is over after them carries no pause.
+     */
+    @Test
+    void thePausesFollowTheEighthTrickWithoutTurnTimes() throws IOException {
+        for (Map.Entry<String, String> entry : Map.of("table-view-pause-trick.json", "trick",
+                "table-view-pause-deal-score.json", "dealScore").entrySet()) {
+            JsonNode game = MAPPER.readTree(Files.readString(fixturesDir().resolve(entry.getKey()))).get("game");
+            assertThat(game.get("pause").asString()).isEqualTo(entry.getValue());
+            assertThat(game.get("phase").asString()).isIn("DEAL_OVER", "GAME_OVER");
+            assertThat(game.get("toAct").isEmpty()).isTrue();
+            assertThat(game.has("turnRemainingMs")).isFalse();
+            assertThat(game.get("recent").has("dealResult")).isTrue();
+        }
+        JsonNode over = MAPPER.readTree(Files.readString(fixturesDir().resolve("table-view-game-over.json")))
+                .get("game");
+        assertThat(over.get("phase").asString()).isEqualTo("GAME_OVER");
+        assertThat(over.has("pause")).isFalse();
+        assertThat(over.get("score").get("ns").asInt()).isGreaterThanOrEqualTo(1000);
     }
 
     @Test

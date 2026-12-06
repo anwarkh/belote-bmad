@@ -31,6 +31,9 @@ export const REJECTION_TEXT: Record<RejectionCode, string> = {
   ILLEGAL_BID: 'Enchère impossible.',
   ILLEGAL_CARD: 'Carte impossible.',
   WRONG_PHASE: 'Action impossible maintenant.',
+  GAME_OVER: 'La partie est terminée.',
+  // Not a player error: the table is showing the end of a deal. Never shown (TableScreen skips it).
+  PAUSED: '',
 };
 
 const LINE_TEXT: Record<Line, string> = {

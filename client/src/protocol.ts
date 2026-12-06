@@ -15,6 +15,8 @@ export type Line =
   | 'CAPOT_FAILED'
   | 'UNANNOUNCED_CAPOT';
 export type DeclarationKind = 'BELOTE' | 'REBELOTE';
+/** The display pause after the eighth trick (AD-5): the trick, then the deal score. */
+export type Pause = 'trick' | 'dealScore';
 
 export type Hello = {
   type: 'hello';
@@ -44,7 +46,9 @@ export type RejectionCode =
   | 'NOT_YOUR_TURN'
   | 'ILLEGAL_BID'
   | 'ILLEGAL_CARD'
-  | 'WRONG_PHASE';
+  | 'WRONG_PHASE'
+  | 'GAME_OVER'
+  | 'PAUSED';
 
 export type Rejected = {
   type: 'rejected';
@@ -89,6 +93,8 @@ export type Game = {
   toAct: Seat[];
   /** Remaining turn time of each seat in `toAct`, in ms, when the view was sent (AD-5). Absent if `toAct` is empty. */
   turnRemainingMs?: Partial<Record<Seat, number>>;
+  /** The display pause on after the eighth trick (AD-5). Absent otherwise, and never with `turnRemainingMs`. */
+  pause?: Pause;
   bids: BidInfo[];
   doubler?: Seat;
   contract?: ContractInfo;
@@ -134,6 +140,7 @@ const LINES: readonly Line[] = [
   'UNANNOUNCED_CAPOT',
 ];
 const DECLARATIONS: readonly DeclarationKind[] = ['BELOTE', 'REBELOTE'];
+const PAUSES: readonly Pause[] = ['trick', 'dealScore'];
 const REJECTION_CODES: readonly RejectionCode[] = [
   'BAD_MESSAGE',
   'PSEUDO_TAKEN',
@@ -147,6 +154,8 @@ const REJECTION_CODES: readonly RejectionCode[] = [
   'ILLEGAL_BID',
   'ILLEGAL_CARD',
   'WRONG_PHASE',
+  'GAME_OVER',
+  'PAUSED',
 ];
 const CARD_CODE = /^[789TJQKA][SHDC]$/;
 
@@ -297,6 +306,7 @@ function game(value: unknown): Game {
     dealer: seat(data.dealer),
     toAct: list(data.toAct, seat),
     turnRemainingMs: optional(data.turnRemainingMs, turnRemaining),
+    pause: optional(data.pause, (v) => oneOf(PAUSES, v)),
     bids: list(data.bids, (v) => {
       const bid = record(v);
       return { seat: seat(bid.seat), value: int(bid.value), trump: suit(bid.trump) };

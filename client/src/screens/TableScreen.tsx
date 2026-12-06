@@ -25,7 +25,8 @@ export function TableScreen({ tableId }: { tableId: string }) {
   useEffect(
     () =>
       connection.subscribe((event) => {
-        if (event.type === 'rejected') setRefusal(event.code);
+        // PAUSED is no player error: the table is showing the end of a deal, so no text.
+        if (event.type === 'rejected' && event.code !== 'PAUSED') setRefusal(event.code);
       }),
     [],
   );

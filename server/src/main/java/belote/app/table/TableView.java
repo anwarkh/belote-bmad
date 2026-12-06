@@ -16,9 +16,11 @@ import belote.domain.Seat;
  *
  * @param turnRemainingMs the remaining turn time of each seat in {@code toAct}, in milliseconds, as of when the view
  *                        was built (AD-5): never a date, never negative. Empty without a game or a seat to act.
+ * @param pause           the display pause on after the eighth trick, if any (AD-5); only with a game, and never
+ *                        with turn times
  */
 public record TableView(String tableId, long version, Optional<Seat> seat, List<SeatSummary> seats,
-        Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs) {
+        Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs, Optional<Pause> pause) {
 
     /** Public summary of one seat: who holds it, if anyone, and whether they are ready. */
     public record SeatSummary(Seat seat, Optional<String> pseudo, boolean ready) {
@@ -42,6 +44,10 @@ public record TableView(String tableId, long version, Optional<Seat> seat, List<
         }
         if (game.isEmpty() && !turnRemainingMs.isEmpty()) {
             throw new IllegalArgumentException("turn times come with a game view");
+        }
+        Objects.requireNonNull(pause, "pause");
+        if (pause.isPresent() && (game.isEmpty() || !turnRemainingMs.isEmpty())) {
+            throw new IllegalArgumentException("a pause comes with a game view and no turn time");
         }
         if (turnRemainingMs.values().stream().anyMatch(ms -> ms < 0)) {
             throw new IllegalArgumentException("a negative remaining time");

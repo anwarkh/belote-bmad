@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonTypeName;
@@ -48,6 +49,12 @@ public final class TableViews {
 
     public enum DeclarationKind { BELOTE, REBELOTE }
 
+    /** The display pause on after the eighth trick (AD-5), in camelCase on the wire. */
+    public enum PauseKind {
+        @JsonProperty("trick") TRICK,
+        @JsonProperty("dealScore") DEAL_SCORE
+    }
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record SeatInfo(Seat seat, String pseudo, boolean ready) {
     }
@@ -55,10 +62,11 @@ public final class TableViews {
     /**
      * One seat's game. {@code turnRemainingMs} holds the remaining turn time of each seat in {@code toAct}, keyed by
      * seat, in milliseconds as of when the view was sent (AD-5); it is absent when {@code toAct} is empty.
+     * {@code pause} names the display pause on after the eighth trick, absent otherwise.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Game(List<String> hand, Phase phase, Seat dealer, List<Seat> toAct,
-            Map<Seat, Long> turnRemainingMs, List<BidInfo> bids, Seat doubler, ContractInfo contract,
+            Map<Seat, Long> turnRemainingMs, PauseKind pause, List<BidInfo> bids, Seat doubler, ContractInfo contract,
             TrickInfo currentTrick, RecentInfo recent, Score score, List<LegalAction> legalActions) {
     }
 
@@ -122,10 +130,11 @@ public final class TableViews {
                 .map(s -> new SeatInfo(seat(s.seat()), s.pseudo().orElse(null), s.ready()))
                 .toList();
         return new Messages.TableView(view.tableId(), view.version(), view.seat().map(TableViews::seat).orElse(null),
-                seats, view.game().map(game -> game(game, view.turnRemainingMs())).orElse(null));
+                seats, view.game().map(game -> game(game, view.turnRemainingMs(), view.pause())).orElse(null));
     }
 
-    static Game game(PlayerView view, Map<belote.domain.Seat, Long> turnRemainingMs) {
+    static Game game(PlayerView view, Map<belote.domain.Seat, Long> turnRemainingMs,
+            Optional<belote.app.table.Pause> pause) {
         Map<Seat, Long> remaining = null;
         if (!turnRemainingMs.isEmpty()) {
             remaining = new EnumMap<>(Seat.class);
@@ -143,6 +152,10 @@ public final class TableViews {
                 seat(view.dealer()),
                 view.toAct().stream().map(TableViews::seat).toList(),
                 remaining,
+                pause.map(p -> switch (p) {
+                    case TRICK -> PauseKind.TRICK;
+                    case DEAL_SCORE -> PauseKind.DEAL_SCORE;
+                }).orElse(null),
                 view.bids().stream().map(TableViews::bid).toList(),
                 view.doubler().map(TableViews::seat).orElse(null),
                 view.contract().map(TableViews::contract).orElse(null),

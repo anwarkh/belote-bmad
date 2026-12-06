@@ -19,6 +19,7 @@ import belote.app.ScheduledTimer;
 import belote.app.Scheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
+import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
 import belote.app.table.TableMessage.Play;
 import belote.app.table.TableMessage.SetReady;
@@ -47,8 +48,13 @@ import belote.domain.Seat;
  * {@code AutoPlay(TIMEOUT)}; a seat {@link Engine#forcedSeat} names is sent {@code AutoPlay(FORCED)} at once, through
  * a {@link ForcedPlay} the table tells itself. Every timer carries a {@link TimerToken} of the version it was armed
  * at and is ignored once that version is gone. Deadlines live next to the {@link TableState}, not in it: they are
- * derived timing, re-armed from {@code toAct}. A played-out deal stays in {@code DEAL_OVER}, with no timer: the next
- * deal comes with a later entry.
+ * derived timing, re-armed from {@code toAct}.
+ *
+ * <p>After the eighth trick (AD-5), the change that accepts its last card also sets the {@link Pause#TRICK} display
+ * pause; its end sets {@link Pause#DEAL_SCORE}; the end of that one deals the next deal ({@link Engine#nextDeal}),
+ * or, in {@code GAME_OVER}, only lifts the pause. Each is its own change. A pause is table state, shown in the views;
+ * while it is on no turn chrono runs, nothing is auto-played, and a move is refused {@link #PAUSED}. Tricks 1 to 7
+ * hold no pause: the next leader may lead at once.
  *
  * <p>Logs carry the {@code tableId}, the {@code version} and the game seed, never a pseudo or a token (AD-7).
  */
@@ -59,7 +65,8 @@ public final class TableActor extends Actor<TableMessage> {
     public static final String NOT_YOUR_SEAT = "NOT_YOUR_SEAT";
     public static final String GAME_STARTED = "GAME_STARTED";
     public static final String NO_GAME = "NO_GAME";
-    public static final String WRONG_PHASE = "WRONG_PHASE";
+    /** A move during a display pause: not a player error, the table is only showing the end of a deal. */
+    public static final String PAUSED = "PAUSED";
 
     private static final Logger log = LoggerFactory.getLogger(TableActor.class);
 
@@ -71,12 +78,13 @@ public final class TableActor extends Actor<TableMessage> {
     /** The turn deadline, in {@link Clock} milliseconds, of each seat in {@code toAct}. */
     private final Map<Seat, Long> deadlines = new EnumMap<>(Seat.class);
     private final Map<Seat, ScheduledTimer> turnTimers = new EnumMap<>(Seat.class);
+    private ScheduledTimer displayTimer;
     private TableState state = TableState.INITIAL;
 
     /**
      * @param seeds     draws the seed of each new game ({@code SecureRandom} in production, fixed in tests)
      * @param clock     reads the time for the turn deadlines and the remaining times of the views
-     * @param scheduler arms the turn timers (AD-5)
+     * @param scheduler arms the turn and display timers (AD-5)
      */
     public TableActor(String tableId, LongSupplier seeds, Clock clock, Scheduler scheduler) {
         super("table-" + tableId);
@@ -100,6 +108,7 @@ public final class TableActor extends Actor<TableMessage> {
             case Play play -> onPlay(play);
             case TurnTimeout timeout -> onTurnTimeout(timeout);
             case ForcedPlay forced -> onForcedPlay(forced);
+            case DisplayOver over -> onDisplayOver(over);
         }
     }
 
@@ -159,11 +168,11 @@ public final class TableActor extends Actor<TableMessage> {
             reject(play.sink(), play.cmdId(), NO_GAME);
             return;
         }
-        GameState current = game.get();
-        if (current.phase() == Phase.DEAL_OVER) {
-            reject(play.sink(), play.cmdId(), WRONG_PHASE); // nothing is played until the next deal (entry 2)
+        if (state.pause().isPresent()) {
+            reject(play.sink(), play.cmdId(), PAUSED); // the end of the deal is on show; GAME_OVER is the engine's
             return;
         }
+        GameState current = game.get();
         Decision decision = Engine.decide(current, play.action(), Rng.of(current.dealSeed(), current.rngCounter()));
         switch (decision) {
             case Decision.Rejected rejected -> reject(play.sink(), play.cmdId(), rejected.code().name());
@@ -173,7 +182,7 @@ public final class TableActor extends Actor<TableMessage> {
 
     private void onTurnTimeout(TurnTimeout timeout) {
         Long deadline = deadlines.get(timeout.seat());
-        if (!timeout.timer().isCurrent(state.version()) || deadline == null) {
+        if (!timeout.timer().isCurrent(state.version()) || deadline == null || state.pause().isPresent()) {
             return; // stale: the table changed since it was armed
         }
         long remaining = deadline - clock.nowMillis();
@@ -185,10 +194,37 @@ public final class TableActor extends Actor<TableMessage> {
     }
 
     private void onForcedPlay(ForcedPlay forced) {
-        if (!forced.timer().isCurrent(state.version())) {
+        if (!forced.timer().isCurrent(state.version()) || state.pause().isPresent()) {
             return; // stale: a command came first
         }
         state.game().flatMap(Engine::forcedSeat).ifPresent(seat -> autoPlay(seat, AutoPlay.Reason.FORCED));
+    }
+
+    /**
+     * Ends the pause on at the token's version: {@code TRICK} gives way to {@code DEAL_SCORE}, which gives way to the
+     * next deal, or to a {@code GAME_OVER} without a pause.
+     */
+    private void onDisplayOver(DisplayOver over) {
+        if (!over.timer().isCurrent(state.version()) || state.pause().isEmpty()) {
+            return; // stale: the table changed since it was armed
+        }
+        GameState game = state.game().orElseThrow();
+        switch (state.pause().get()) {
+            case TRICK -> change(state.withPause(Pause.DEAL_SCORE));
+            case DEAL_SCORE -> {
+                if (game.phase() == Phase.DEAL_OVER) {
+                    GameState next = Engine.nextDeal(game, Rng.of(game.dealSeed(), game.rngCounter())).state();
+                    log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version() + 1)
+                            .addKeyValue("seed", next.dealSeed()).addKeyValue("dealer", next.dealer().name())
+                            .log("next deal");
+                    change(state.withoutPause().withGame(next));
+                } else {
+                    change(state.withoutPause());
+                    log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
+                            .addKeyValue("winner", game.winner().map(Enum::name).orElse("")).log("game over");
+                }
+            }
+        }
     }
 
     /** Plays for {@code seat}: the engine alone chooses the move (AD-14), marked {@code auto} in the views. */
@@ -209,26 +245,46 @@ public final class TableActor extends Actor<TableMessage> {
         }
     }
 
-    /** Adopts an accepted move of {@code seat}, which gets a fresh chrono should it stay in {@code toAct}. */
+    /**
+     * Adopts an accepted move of {@code seat}, which gets a fresh chrono should it stay in {@code toAct}. The move
+     * that plays out the deal sets the {@link Pause#TRICK} pause in the same change.
+     */
     private void accept(Seat seat, Decision.Accepted accepted) {
         deadlines.remove(seat);
-        change(state.withGame(accepted.state()));
-        if (accepted.state().phase() != Phase.BIDDING && accepted.state().phase() != Phase.PLAYING) {
+        GameState next = accepted.state();
+        boolean playedOut = next.phase() == Phase.DEAL_OVER || next.phase() == Phase.GAME_OVER;
+        change(playedOut ? state.withGame(next).withPause(Pause.TRICK) : state.withGame(next));
+        if (playedOut) {
             log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
-                    .addKeyValue("phase", accepted.state().phase().name()).log("deal played out");
+                    .addKeyValue("phase", next.phase().name()).log("deal played out");
         }
     }
 
     /**
-     * Adopts {@code next} at the next version, re-arms the turn timers, tells itself a {@link ForcedPlay} if a seat is
-     * forced, then sends the views. The forced message is queued before any view goes out, so it comes before any
-     * command answering that view.
+     * Adopts {@code next} at the next version and re-arms the timers, then sends the views. With a pause on, only its
+     * display timer is armed. Otherwise the turn timers are, and the table tells itself a {@link ForcedPlay} if a seat
+     * is forced: that message is queued before any view goes out, so it comes before any command answering that view.
      */
     private void change(TableState next) {
         state = next.nextVersion();
-        armTurns();
-        state.game().flatMap(Engine::forcedSeat)
-                .ifPresent(seat -> tell(new ForcedPlay(new TimerToken<>(state.version(), Timer.FORCED))));
+        if (displayTimer != null) {
+            displayTimer.cancel();
+            displayTimer = null;
+        }
+        if (state.pause().isPresent()) {
+            Pause pause = state.pause().get();
+            turnTimers.values().forEach(ScheduledTimer::cancel);
+            turnTimers.clear();
+            deadlines.clear();
+            displayTimer = scheduler.schedule(this,
+                    new DisplayOver(new TimerToken<>(state.version(), Timer.DISPLAY)), pause.durationMs());
+            log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
+                    .addKeyValue("pause", pause.name()).log("display pause");
+        } else {
+            armTurns();
+            state.game().flatMap(Engine::forcedSeat)
+                    .ifPresent(seat -> tell(new ForcedPlay(new TimerToken<>(state.version(), Timer.FORCED))));
+        }
         watchers.values().forEach(this::send);
     }
 
@@ -269,12 +325,12 @@ public final class TableActor extends Actor<TableMessage> {
         List<Seat> seats = state.seatsOf(token);
         if (seats.isEmpty()) {
             return List.of(new TableView(tableId, state.version(), Optional.empty(), summaries, Optional.empty(),
-                    Map.of()));
+                    Map.of(), Optional.empty()));
         }
         Map<Seat, Long> remaining = state.game().isPresent() ? turnRemainingMs() : Map.of();
         return seats.stream()
                 .map(seat -> new TableView(tableId, state.version(), Optional.of(seat), summaries,
-                        state.game().map(game -> Engine.viewFor(game, seat)), remaining))
+                        state.game().map(game -> Engine.viewFor(game, seat)), remaining, state.pause()))
                 .toList();
     }
 

@@ -1,7 +1,7 @@
 {
   "type": "tableView",
   "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
-  "version": 44,
+  "version": 45,
   "seat": "S",
   "seats": [
     { "seat": "N", "pseudo": "Camille", "ready": true },
@@ -14,6 +14,7 @@
     "phase": "DEAL_OVER",
     "dealer": "E",
     "toAct": [],
+    "pause": "dealScore",
     "bids": [{ "seat": "N", "value": 90, "trump": "H" }],
     "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
     "recent": {

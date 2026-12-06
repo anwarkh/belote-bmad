@@ -87,7 +87,7 @@ Toutes les décisions sont `[ADOPTED]` : l'auteur les valide en bloc. AD-1 et AD
   - **Armement :** seuls les acteurs arment des minuteurs de jeu. Le `TableActor` arme le chrono, la pause, l'expiration de ses invitations, la revanche et l'affichage. Le `LobbyActor` arme l'expiration des sessions.
   - **Jeton :** chaque minuteur porte un jeton `(version, type)`. Un minuteur échu dont la version a changé depuis est ignoré.
   - **Client :** il reçoit des temps restants (`turnRemainingMs`, `pauseRemainingMs`), décomptés à partir de la réception de la vue, et ne s'en sert que pour l'affichage.
-  - **Temps d'affichage :** un pli complet reste visible `TRICK_DISPLAY_MS` = 1,5 s, et le décompte d'une donne `DEAL_SCORE_DISPLAY_MS` = 5 s, avant que le chrono suivant démarre. `[ASSUMPTION]`
+  - **Temps d'affichage :** les plis 1 à 7 ne font aucune pause : le client garde le dernier pli affiché à côté du pli en cours. Après le 8ᵉ pli, ce pli reste visible `TRICK_DISPLAY_MS` = 1,5 s, puis le décompte de la donne `DEAL_SCORE_DISPLAY_MS` = 5 s, avant la donne suivante. `[ASSUMPTION]`
   - **Exception :** la détection de présence (AD-9).
 
 ### AD-6 — Protocole : vues complètes sur WebSocket

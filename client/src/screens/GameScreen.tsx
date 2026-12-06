@@ -92,9 +92,12 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
   }
 
   const playable = new Set(game.legalActions.flatMap((a) => (a.kind === 'playCard' ? [a.card] : [])));
-  const shownTrick = game.currentTrick ?? (game.phase === 'PLAYING' ? game.recent.lastTrick : undefined);
+  // The trick in progress; with none, the last complete trick, which the eighth is during the trick pause.
+  const shownTrick =
+    game.currentTrick ?? (game.phase === 'PLAYING' || game.pause === 'trick' ? game.recent.lastTrick : undefined);
   const trickIsLast = game.currentTrick === undefined && shownTrick !== undefined;
   const nsMine = seat === 'N' || seat === 'S';
+  const over = game.phase === 'GAME_OVER' && game.pause === undefined;
 
   return (
     <section className="game">
@@ -119,52 +122,54 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
         </div>
       </header>
 
-      <div className="board">
-        <SeatSpot
-          className="spot-top"
-          name={pseudo(top)}
-          seat={top}
-          game={game}
-          trick={shownTrick}
-          seconds={countdown[top]}
-        />
-        <SeatSpot
-          className="spot-left"
-          name={pseudo(left)}
-          seat={left}
-          game={game}
-          trick={shownTrick}
-          seconds={countdown[left]}
-        />
-        <div className="spot-center">
-          {trickIsLast ? 'dernier pli' : game.phase === 'BIDDING' ? <Bids game={game} /> : null}
+      {over ? (
+        <GameOver game={game} nsMine={nsMine} />
+      ) : (
+        <div className="board">
+          <SeatSpot
+            className="spot-top"
+            name={pseudo(top)}
+            seat={top}
+            game={game}
+            trick={shownTrick}
+            seconds={countdown[top]}
+          />
+          <SeatSpot
+            className="spot-left"
+            name={pseudo(left)}
+            seat={left}
+            game={game}
+            trick={shownTrick}
+            seconds={countdown[left]}
+          />
+          <div className="spot-center">
+            {trickIsLast ? 'dernier pli' : game.phase === 'BIDDING' ? <Bids game={game} /> : null}
+          </div>
+          <SeatSpot
+            className="spot-right"
+            name={pseudo(right)}
+            seat={right}
+            game={game}
+            trick={shownTrick}
+            seconds={countdown[right]}
+          />
+          <SeatSpot
+            className="spot-bottom"
+            name={`${pseudo(seat)} (vous)`}
+            seat={seat}
+            game={game}
+            trick={shownTrick}
+            seconds={countdown[seat]}
+          />
         </div>
-        <SeatSpot
-          className="spot-right"
-          name={pseudo(right)}
-          seat={right}
-          game={game}
-          trick={shownTrick}
-          seconds={countdown[right]}
-        />
-        <SeatSpot
-          className="spot-bottom"
-          name={`${pseudo(seat)} (vous)`}
-          seat={seat}
-          game={game}
-          trick={shownTrick}
-          seconds={countdown[seat]}
-        />
-      </div>
+      )}
+
+      {game.phase === 'PLAYING' && game.recent.lastTrick && (
+        <LastTrick trick={game.recent.lastTrick} pseudo={pseudo} />
+      )}
 
       <p className="turn" role="status">
-        {game.phase === 'DEAL_OVER' || game.phase === 'GAME_OVER'
-          ? 'Donne terminée'
-          : myTurn
-            ? game.phase === 'BIDDING'
-              ? 'À vous de parler'
-              : 'À vous de jouer'
-            : `À ${game.toAct.map(pseudo).join(', ')} de ${game.phase === 'BIDDING' ? 'parler' : 'jouer'}`}
+        {statusText(game, myTurn, pseudo)}
         {game.recent.lastMove && (
           <span className="last-move">
             {' '}
@@ -176,9 +181,7 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
       {error}
 
       {game.phase === 'BIDDING' && myTurn && <BidPanel legal={game.legalActions} onSend={send} />}
-      {game.recent.dealResult && game.phase !== 'BIDDING' && game.phase !== 'PLAYING' && (
-        <DealScore game={game} pseudo={pseudo} />
-      )}
+      {game.recent.dealResult && (game.pause === 'dealScore' || over) && <DealScore game={game} pseudo={pseudo} />}
 
       <div className="hand" aria-label="Votre main">
         {sortHand(game.hand).map((card) => (
@@ -192,6 +195,18 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
       </div>
     </section>
   );
+}
+
+/** The status line: whose turn it is, or which part of the end of a deal or of the game is on show. */
+function statusText(game: Game, myTurn: boolean, pseudo: (seat: Seat) => string): string {
+  if (game.pause === 'trick') return 'Dernier pli de la donne';
+  if (game.pause === 'dealScore') {
+    return game.phase === 'GAME_OVER' ? 'Donne terminée' : 'Donne terminée — la suivante commence bientôt';
+  }
+  if (game.phase === 'GAME_OVER') return 'Partie terminée';
+  if (game.phase === 'DEAL_OVER') return 'Donne terminée';
+  const verb = game.phase === 'BIDDING' ? 'parler' : 'jouer';
+  return myTurn ? `À vous de ${verb}` : `À ${game.toAct.map(pseudo).join(', ')} de ${verb}`;
 }
 
 function Trump({ suit }: { suit: Suit }) {
@@ -286,6 +301,41 @@ function BidPanel({ legal, onSend }: { legal: LegalAction[]; onSend: (action: Le
             ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The last complete trick, beside the trick in progress: four cards with their seat names, in play order. */
+function LastTrick({ trick, pseudo }: { trick: TrickInfo; pseudo: (seat: Seat) => string }) {
+  return (
+    <div className="last-trick" role="region" aria-label="Dernier pli">
+      <span className="last-trick-title">Dernier pli</span>
+      <ol className="last-trick-plays">
+        {trick.plays.map((play) => (
+          <li key={play.seat}>
+            <Card card={play.card} />
+            <span className="last-trick-name">{pseudo(play.seat)}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** The end of the game: the winning team, the higher score (FR-16), and the final score. */
+function GameOver({ game, nsMine }: { game: Game; nsMine: boolean }) {
+  const nsWon = game.score.ns > game.score.ew;
+  const youWon = nsWon === nsMine;
+  return (
+    <div className="game-over" role="region" aria-label="Fin de la partie">
+      <h2>Partie terminée</h2>
+      <p className="game-over-winner">
+        Victoire de {nsWon ? 'Nord-Sud' : 'Est-Ouest'}
+        {youWon ? ' (vous)' : ''}
+      </p>
+      <p className="game-over-score">
+        Score final : Nord-Sud <strong>{game.score.ns}</strong> — Est-Ouest <strong>{game.score.ew}</strong>
+      </p>
     </div>
   );
 }

@@ -24,7 +24,9 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'table-view-watcher.json': 'tableView',
   'table-view-bidding.json': 'tableView',
   'table-view-playing.json': 'tableView',
-  'table-view-deal-over.json': 'tableView',
+  'table-view-pause-trick.json': 'tableView',
+  'table-view-pause-deal-score.json': 'tableView',
+  'table-view-game-over.json': 'tableView',
   'table-view-auto-played.json': 'tableView',
   'rejected-unknown-table.json': 'rejected',
   'rejected-seat-taken.json': 'rejected',
@@ -36,6 +38,8 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'rejected-illegal-bid.json': 'rejected',
   'rejected-illegal-card.json': 'rejected',
   'rejected-wrong-phase.json': 'rejected',
+  'rejected-paused.json': 'rejected',
+  'rejected-game-over.json': 'rejected',
 };
 
 const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView'];
@@ -90,6 +94,8 @@ describe('table rejection codes', () => {
     ['rejected-illegal-bid.json', 'ILLEGAL_BID'],
     ['rejected-illegal-card.json', 'ILLEGAL_CARD'],
     ['rejected-wrong-phase.json', 'WRONG_PHASE'],
+    ['rejected-paused.json', 'PAUSED'],
+    ['rejected-game-over.json', 'GAME_OVER'],
   ])('%s carries %s with its cmdId', (name, code) => {
     const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
     expect(parseServerMessage(raw)).toEqual({ type: 'rejected', cmdId: JSON.parse(raw).cmdId, code });
@@ -125,7 +131,7 @@ describe('turn times (AD-5)', () => {
   it('carries the remaining time of each seat to act, and none after the deal', () => {
     expect(gameOf('table-view-bidding.json').turnRemainingMs).toEqual({ S: 12400 });
     expect(gameOf('table-view-playing.json').turnRemainingMs).toEqual({ S: 15000 });
-    expect(gameOf('table-view-deal-over.json').turnRemainingMs).toBeUndefined();
+    expect(gameOf('table-view-pause-trick.json').turnRemainingMs).toBeUndefined();
   });
 
   it('marks an auto-played last move', () => {
@@ -136,6 +142,30 @@ describe('turn times (AD-5)', () => {
     const bidding = JSON.parse(read('table-view-bidding.json'));
     for (const turnRemainingMs of [{ X: 1000 }, { S: -1 }, { S: 1.5 }, [1000]]) {
       expect(parseServerMessage(JSON.stringify({ ...bidding, game: { ...bidding.game, turnRemainingMs } }))).toBeNull();
+    }
+  });
+});
+
+describe('display pauses (AD-5, entry 3)', () => {
+  const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), 'utf8');
+  const gameOf = (name: string) => {
+    const view = parseServerMessage(read(name));
+    if (view?.type !== 'tableView' || view.game === undefined) throw new Error('not a seat view');
+    return view.game;
+  };
+
+  it('names the trick pause, then the deal-score pause, and none once the game is over', () => {
+    expect(gameOf('table-view-pause-trick.json')).toMatchObject({ phase: 'DEAL_OVER', pause: 'trick' });
+    expect(gameOf('table-view-pause-deal-score.json')).toMatchObject({ phase: 'DEAL_OVER', pause: 'dealScore' });
+    expect(gameOf('table-view-game-over.json').phase).toBe('GAME_OVER');
+    expect(gameOf('table-view-game-over.json').pause).toBeUndefined();
+    expect(gameOf('table-view-playing.json').pause).toBeUndefined();
+  });
+
+  it('rejects an unknown pause', () => {
+    const trick = JSON.parse(read('table-view-pause-trick.json'));
+    for (const pause of ['TRICK', 'score', 1, null]) {
+      expect(parseServerMessage(JSON.stringify({ ...trick, game: { ...trick.game, pause } }))).toBeNull();
     }
   });
 });

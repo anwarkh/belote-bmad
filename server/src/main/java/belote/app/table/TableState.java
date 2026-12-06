@@ -6,19 +6,26 @@ import java.util.Objects;
 import java.util.Optional;
 
 import belote.domain.GameState;
+import belote.domain.Phase;
 import belote.domain.Seat;
 
 /**
  * The whole state of a table (AD-14), immutable: the game once started, the four seats indexed by
- * {@link Seat#ordinal()} and the {@code version}, incremented by every change (AD-1, AD-6).
+ * {@link Seat#ordinal()}, the display {@link Pause} on after a played-out deal, if any, and the {@code version},
+ * incremented by every change (AD-1, AD-6).
  */
-public record TableState(Optional<GameState> game, List<SeatState> seats, long version) {
+public record TableState(Optional<GameState> game, List<SeatState> seats, Optional<Pause> pause, long version) {
 
     public static final TableState INITIAL = new TableState(Optional.empty(),
-            List.of(SeatState.EMPTY, SeatState.EMPTY, SeatState.EMPTY, SeatState.EMPTY), 0);
+            List.of(SeatState.EMPTY, SeatState.EMPTY, SeatState.EMPTY, SeatState.EMPTY), Optional.empty(), 0);
 
     public TableState {
         Objects.requireNonNull(game, "game");
+        Objects.requireNonNull(pause, "pause");
+        if (pause.isPresent() && game.map(g -> g.phase() != Phase.DEAL_OVER && g.phase() != Phase.GAME_OVER)
+                .orElse(true)) {
+            throw new IllegalArgumentException("a pause comes only after a played-out deal");
+        }
         seats = List.copyOf(seats);
         if (seats.size() != Seat.values().length) {
             throw new IllegalArgumentException("a table has four seats: " + seats.size());
@@ -51,14 +58,22 @@ public record TableState(Optional<GameState> game, List<SeatState> seats, long v
     TableState withSeat(Seat seat, SeatState state) {
         List<SeatState> next = new ArrayList<>(seats);
         next.set(seat.ordinal(), state);
-        return new TableState(game, next, version);
+        return new TableState(game, next, pause, version);
     }
 
     TableState withGame(GameState state) {
-        return new TableState(Optional.of(state), seats, version);
+        return new TableState(Optional.of(state), seats, pause, version);
+    }
+
+    TableState withPause(Pause next) {
+        return new TableState(game, seats, Optional.of(next), version);
+    }
+
+    TableState withoutPause() {
+        return new TableState(game, seats, Optional.empty(), version);
     }
 
     TableState nextVersion() {
-        return new TableState(game, seats, version + 1);
+        return new TableState(game, seats, pause, version + 1);
     }
 }

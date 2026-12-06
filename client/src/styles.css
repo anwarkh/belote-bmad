@@ -418,3 +418,78 @@ input {
   text-align: left;
   font-weight: 400;
 }
+
+/* « Dernier pli »: four small cards with their seat names, in one row even at 360 px. */
+.last-trick {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+  font-size: 0.75rem;
+}
+
+.last-trick-title {
+  flex: none;
+  font-weight: 600;
+}
+
+.last-trick-plays {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.last-trick-plays li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.last-trick-plays .card {
+  width: 1.9rem;
+  min-height: 0;
+}
+
+.last-trick-plays .card-rank {
+  font-size: 0.8rem;
+}
+
+.last-trick-plays .card-suit {
+  font-size: 0.9rem;
+}
+
+.last-trick-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-over {
+  overflow-wrap: anywhere;
+  text-align: center;
+  background: var(--paper);
+  color: #1b1b1b;
+  border-radius: 0.5rem;
+  padding: var(--gap);
+}
+
+.game-over h2 {
+  margin: 0 0 0.25rem;
+}
+
+.game-over p {
+  margin: 0 0 0.25rem;
+}
+
+.game-over-winner {
+  font-size: 1.1rem;
+  font-weight: 700;
+}

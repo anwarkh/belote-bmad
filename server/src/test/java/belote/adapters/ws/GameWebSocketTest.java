@@ -268,11 +268,12 @@ class GameWebSocketTest {
     }
 
     @Test
-    void fourConnectionsCreateOpenSitGetReadyAndPlayADealToItsScore() throws Exception {
+    void fourConnectionsCreateOpenSitGetReadyAndPlayADealThroughItsPausesToTheNextDeal() throws Exception {
         List<String> seats = List.of("N", "E", "S", "W");
         List<Client> players = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
             Client player = connect();
+            player.keepAlive = true; // the deal and its pauses outlast DISCONNECT_MS
             player.send(hello("hello.json", uniquePseudo()));
             assertThat(player.next().get("type").asString()).isEqualTo("welcome");
             players.add(player);
@@ -362,13 +363,37 @@ class GameWebSocketTest {
 
         assertThat(autoMoves).as("at least the last trick goes out on its own").isGreaterThanOrEqualTo(3);
         JsonNode score = views.getFirst().get("game").get("score");
+        String dealer = views.getFirst().get("game").get("dealer").asString();
         for (JsonNode view : views) {
             assertThat(view.get("game").get("score")).isEqualTo(score);
             assertThat(view.get("game").get("recent").has("dealResult")).isTrue();
-            assertThat(view.get("game").has("turnRemainingMs")).as("no chrono in DEAL_OVER").isFalse();
+            assertThat(view.get("game").get("recent").get("lastTrick").get("plays").size()).isEqualTo(4);
+            assertThat(view.get("game").get("pause").asString()).isEqualTo("trick");
+            assertThat(view.get("game").has("turnRemainingMs")).as("no chrono in a pause").isFalse();
         }
         players.get(1).send(command("pass.json", tableId, "E"));
-        assertThat(players.get(1).next()).isEqualTo(rejected("rejected-wrong-phase.json", "c-6"));
+        assertThat(players.get(1).next()).isEqualTo(rejected("rejected-paused.json", "c-6"));
+
+        long version = views.getFirst().get("version").asLong();
+        views = nextViews(players, Timing.TRICK_DISPLAY_MS + 3_000);
+        for (JsonNode view : views) {
+            assertThat(view.get("version").asLong()).isEqualTo(version + 1);
+            assertThat(view.get("game").get("pause").asString()).isEqualTo("dealScore");
+            assertThat(view.get("game").get("phase").asString()).isEqualTo("DEAL_OVER");
+        }
+        views = nextViews(players, Timing.DEAL_SCORE_DISPLAY_MS + 3_000);
+        String newDealer = seats.get((seats.indexOf(dealer) + 3) % 4); // N -> W -> S -> E
+        String firstSpeaker = seats.get((seats.indexOf(newDealer) + 3) % 4);
+        for (JsonNode view : views) {
+            JsonNode game = view.get("game");
+            assertThat(view.get("version").asLong()).isEqualTo(version + 2);
+            assertThat(game.has("pause")).isFalse();
+            assertThat(game.get("phase").asString()).isEqualTo("BIDDING");
+            assertThat(game.get("dealer").asString()).isEqualTo(newDealer);
+            assertThat(game.get("score")).isEqualTo(score);
+            assertThat(game.get("hand").size()).isEqualTo(8);
+            assertThat(game.get("turnRemainingMs").get(firstSpeaker).asLong()).isBetween(0L, Timing.TURN_MS);
+        }
     }
 
     @Test
@@ -413,9 +438,15 @@ class GameWebSocketTest {
 
     /** The next tableView of each client, in order; none may leak another hand or a seed (AD-6). */
     private static List<JsonNode> nextViews(List<Client> clients) throws InterruptedException {
+        return nextViews(clients, 5_000);
+    }
+
+    /** {@link #nextViews(List)}, each awaited up to {@code timeoutMs}. */
+    private static List<JsonNode> nextViews(List<Client> clients, long timeoutMs) throws InterruptedException {
         List<JsonNode> views = new ArrayList<>();
         for (Client client : clients) {
-            JsonNode view = client.next();
+            JsonNode view = client.next(timeoutMs);
+            assertThat(view).as("server view").isNotNull();
             assertThat(view.get("type").asString()).as("view").isEqualTo("tableView");
             assertThat(view.findValues("seed")).isEmpty();
             assertThat(view.findValues("hands")).isEmpty();
@@ -524,14 +555,21 @@ class GameWebSocketTest {
         return Files.readString(Path.of(System.getProperty("fixtures.dir", "../protocol/fixtures"), name));
     }
 
-    /** One test connection. {@link #next()} skips the server's heartbeat pings. */
+    /**
+     * One test connection. {@link #next()} skips the server's heartbeat pings. With {@link #keepAlive}, each server
+     * ping is answered with a ping, as the real client's heartbeat does (AD-9), so a long wait does not close it.
+     */
     private static final class Client {
 
         final BlockingQueue<String> received = new LinkedBlockingQueue<>();
         final CompletableFuture<CloseStatus> closed = new CompletableFuture<>();
+        volatile boolean keepAlive;
         final TextWebSocketHandler handler = new TextWebSocketHandler() {
             @Override
-            protected void handleTextMessage(WebSocketSession s, TextMessage message) {
+            protected void handleTextMessage(WebSocketSession s, TextMessage message) throws IOException {
+                if (keepAlive && "ping".equals(MAPPER.readTree(message.getPayload()).path("type").asString())) {
+                    send("{\"type\":\"ping\"}");
+                }
                 received.add(message.getPayload());
             }
 
@@ -542,7 +580,7 @@ class GameWebSocketTest {
         };
         WebSocketSession session;
 
-        void send(String json) throws IOException {
+        synchronized void send(String json) throws IOException {
             session.sendMessage(new TextMessage(json));
         }
 

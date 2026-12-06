@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,6 +24,7 @@ import belote.app.ManualClock;
 import belote.app.ManualScheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
+import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
 import belote.app.table.TableMessage.Play;
 import belote.app.table.TableMessage.SetReady;
@@ -46,12 +48,15 @@ import belote.domain.Recent;
 import belote.domain.Rng;
 import belote.domain.Seat;
 import belote.domain.Suit;
+import belote.domain.Team;
 
 class TableActorTest {
 
     private static final long SEED = 42L;
 
     private static final long TURN = Timing.TURN_MS;
+    private static final long TRICK_PAUSE = Timing.TRICK_DISPLAY_MS;
+    private static final long SCORE_PAUSE = Timing.DEAL_SCORE_DISPLAY_MS;
 
     private final AtomicInteger refusals = new AtomicInteger();
     private final AtomicInteger seedDraws = new AtomicInteger();
@@ -188,7 +193,7 @@ class TableActorTest {
     }
 
     @Test
-    void aWholeDealIsPlayedThroughTheActorUntilDealOver() throws Exception {
+    void aWholeDealIsPlayedThroughTheActorUntilTheTrickPause() throws Exception {
         Map<Seat, Recorder> seats = seatFour();
         Recorder watcher = watch("conn-w", "token-w");
         watcher.nextView();
@@ -247,11 +252,224 @@ class TableActorTest {
         assertThat(result.ns().cardPoints() + result.ew().cardPoints()).isEqualTo(162);
         assertThat(autoMoves).as("at least the last trick goes out on its own").isGreaterThanOrEqualTo(3);
         assertThat(clock.nowMillis()).isZero();
-        assertThat(scheduler.pendingCount()).as("no timer in DEAL_OVER").isZero();
-        views.values().forEach(view -> assertThat(view.turnRemainingMs()).isEmpty());
+        assertThat(scheduler.pendingCount()).as("the display timer only, no chrono in DEAL_OVER").isEqualTo(1);
+        views.values().forEach(view -> {
+            assertThat(view.turnRemainingMs()).isEmpty();
+            assertThat(view.pause()).contains(Pause.TRICK);
+        });
 
         table.tell(new Play("c-end", token(Seat.N), Seat.N, new Action.Pass(Seat.N), seats.get(Seat.N)));
-        assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-end:WRONG_PHASE");
+        assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-end:PAUSED");
+    }
+
+    @Test
+    void aCompleteTrickOfOneToSevenHoldsNoPauseAndStaysBesideTheNextTrick() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = playByCommands(seats, readyAll(seats),
+                game -> game.phase() == Phase.PLAYING && game.recent().lastTrick().isPresent());
+
+        PlayerView game = views.get(Seat.N).game().orElseThrow();
+        assertThat(game.currentTrick()).as("trick 1 complete, trick 2 not led").isEmpty();
+        Seat leader = onlySeatToAct(views);
+        for (TableView view : views.values()) {
+            assertThat(view.pause()).isEmpty();
+            assertThat(view.turnRemainingMs()).as("the leader's chrono starts at once").isEqualTo(Map.of(leader, TURN));
+        }
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+        var lastTrick = game.recent().lastTrick().orElseThrow();
+        assertThat(lastTrick.plays()).hasSize(4);
+
+        Action lead = views.get(leader).game().orElseThrow().legalActions().getFirst();
+        table.tell(new Play("c-lead", token(leader), leader, lead, seats.get(leader)));
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            PlayerView seen = view.game().orElseThrow();
+            assertThat(seen.currentTrick().orElseThrow().plays()).hasSize(1);
+            assertThat(seen.recent().lastTrick()).as("the last trick beside the trick in progress").contains(lastTrick);
+            assertThat(view.pause()).isEmpty();
+        }
+        assertThat(clock.nowMillis()).isZero();
+    }
+
+    @Test
+    void theEighthTrickIsShownThenTheDealScoreThenTheNextDealStartsOnItsOwn() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = playDealOut(seats);
+        Recorder[] all = seats.values().toArray(Recorder[]::new);
+        PlayerView over = views.get(Seat.N).game().orElseThrow();
+        long version = views.get(Seat.N).version();
+        assertThat(over.phase()).isEqualTo(Phase.DEAL_OVER);
+        assertThat(over.recent().lastTrick().orElseThrow().plays()).as("the eighth trick, in full").hasSize(4);
+        for (TableView view : views.values()) {
+            assertThat(view.version()).isEqualTo(version);
+            assertThat(view.pause()).contains(Pause.TRICK);
+            assertThat(view.turnRemainingMs()).isEmpty();
+        }
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+
+        scheduler.advance(TRICK_PAUSE - 1);
+        assertNothingMore(all);
+        scheduler.advance(1);
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            assertThat(view.version()).isEqualTo(version + 1);
+            assertThat(view.pause()).contains(Pause.DEAL_SCORE);
+            assertThat(view.turnRemainingMs()).isEmpty();
+            assertThat(view.game().orElseThrow().phase()).isEqualTo(Phase.DEAL_OVER);
+            assertThat(view.game().orElseThrow().recent().dealResult()).isPresent();
+        }
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+
+        scheduler.advance(SCORE_PAUSE - 1);
+        assertNothingMore(all);
+        scheduler.advance(1);
+        views = nextViews(seats);
+        Seat dealer = over.dealer().next();
+        Seat firstSpeaker = dealer.next();
+        for (TableView view : views.values()) {
+            PlayerView game = view.game().orElseThrow();
+            assertThat(view.version()).isEqualTo(version + 2);
+            assertThat(view.pause()).isEmpty();
+            assertThat(game.phase()).isEqualTo(Phase.BIDDING);
+            assertThat(game.dealer()).isEqualTo(dealer);
+            assertThat(game.hand()).hasSize(8);
+            assertThat(game.score()).isEqualTo(over.score());
+            assertThat(game.toAct()).containsExactly(firstSpeaker);
+            assertThat(view.turnRemainingMs()).isEqualTo(Map.of(firstSpeaker, TURN));
+        }
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void aMoveDuringAPauseIsRefusedPausedAndChangesNothing() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        playDealOut(seats);
+        Recorder north = seats.get(Seat.N);
+
+        table.tell(new Play("c-1", token(Seat.N), Seat.N, new Action.Pass(Seat.N), north));
+        assertThat(north.nextRejected()).isEqualTo("c-1:PAUSED");
+        scheduler.advance(TRICK_PAUSE);
+        nextViews(seats);
+        table.tell(new Play("c-2", token(Seat.N), Seat.N, new Action.PlayCard(Seat.N, new Card(Rank.ACE, Suit.SPADES)),
+                north));
+        assertThat(north.nextRejected()).isEqualTo("c-2:PAUSED");
+        assertNothingMore(seats.values().toArray(Recorder[]::new));
+    }
+
+    @Test
+    void aStaleDisplayTimerIsIgnoredAndNoChronoNorForcedPlayRunsDuringAPause() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = playDealOut(seats);
+        Recorder[] all = seats.values().toArray(Recorder[]::new);
+        long version = views.get(Seat.N).version();
+
+        table.tell(new DisplayOver(new TimerToken<>(version - 1, Timer.DISPLAY)));
+        table.tell(new TurnTimeout(Seat.N, new TimerToken<>(version, Timer.TURN)));
+        table.tell(new ForcedPlay(new TimerToken<>(version, Timer.FORCED)));
+        assertNothingMore(all);
+
+        scheduler.advance(TRICK_PAUSE);
+        assertThat(nextViews(seats).get(Seat.N).pause()).contains(Pause.DEAL_SCORE);
+        table.tell(new DisplayOver(new TimerToken<>(version, Timer.DISPLAY))); // the trick pause's, stale now
+        assertNothingMore(all);
+
+        scheduler.advance(SCORE_PAUSE - 1);
+        assertNothingMore(all);
+        scheduler.advance(1);
+        assertThat(nextViews(seats).get(Seat.N).game().orElseThrow().phase()).isEqualTo(Phase.BIDDING);
+    }
+
+    @Test
+    void forcedMovesWaitForTheNextDealThenGoOutAtOnce() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        playDealOut(seats);
+        assertNothingMore(seats.values().toArray(Recorder[]::new));
+        scheduler.advance(TRICK_PAUSE);
+        nextViews(seats);
+        scheduler.advance(SCORE_PAUSE);
+        Map<Seat, TableView> views = nextViews(seats);
+        long dealStart = clock.nowMillis();
+        Seat first = onlySeatToAct(views);
+
+        table.tell(new Play("c-capot", token(first), first, new Action.PlaceBid(first, Bid.CAPOT, Suit.CLUBS),
+                seats.get(first)));
+        nextViews(seats);
+        Seat passer = first;
+        for (int i = 0; i < 3; i++) {
+            passer = passer.next();
+            Recent.Move last = nextViews(seats).get(Seat.N).game().orElseThrow().recent().lastMove().orElseThrow();
+            assertThat(last).isEqualTo(new Recent.Move(passer, new Action.Pass(passer), true));
+        }
+        assertThat(clock.nowMillis()).isEqualTo(dealStart);
+    }
+
+    @Test
+    void aWholeGameIsPlayedByTheTableUntilGameOverAfterBothPauses() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Recorder[] all = seats.values().toArray(Recorder[]::new);
+        int deals = 0;
+        List<Pause> gameOverPauses = new java.util.ArrayList<>();
+        for (int steps = 0; !isOverWithoutPause(views); steps++) {
+            assertThat(steps).as("steps").isLessThan(10_000);
+            TableView north = views.get(Seat.N);
+            if (north.game().orElseThrow().phase() == Phase.GAME_OVER) {
+                gameOverPauses.add(north.pause().orElseThrow());
+            }
+            if (north.pause().isPresent()) {
+                // AD-5: each pause lasts exactly its Timing duration, no chrono meanwhile.
+                assertThat(north.turnRemainingMs()).isEmpty();
+                assertThat(scheduler.pendingCount()).isEqualTo(1);
+                long duration = north.pause().get() == Pause.TRICK ? TRICK_PAUSE : SCORE_PAUSE;
+                deals += north.pause().get() == Pause.TRICK ? 1 : 0;
+                if (deals <= 2) {
+                    scheduler.advance(duration - 1);
+                    assertNothingMore(all);
+                    scheduler.advance(1);
+                    views = nextViews(seats);
+                    continue;
+                }
+            }
+            views = tableStep(seats, views);
+        }
+
+        PlayerView game = views.get(Seat.N).game().orElseThrow();
+        Team winner = game.score().ns() > game.score().ew() ? Team.NS : Team.EW;
+        assertThat(game.score().of(winner)).isGreaterThanOrEqualTo(GameState.TARGET);
+        assertThat(deals).isGreaterThan(1);
+        assertThat(gameOverPauses).as("the winning deal's pauses").containsExactly(Pause.TRICK, Pause.DEAL_SCORE);
+        assertThat(scheduler.pendingCount()).as("no timer, no next deal").isZero();
+        assertThat(views.get(Seat.N).turnRemainingMs()).isEmpty();
+        assertNothingMore(all);
+
+        table.tell(new Play("c-end", token(Seat.N), Seat.N, new Action.Pass(Seat.N), seats.get(Seat.N)));
+        assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-end:GAME_OVER");
+    }
+
+    @Test
+    void anExactTieAtOrAbove1000IsDealtOnceMoreLikeAnyOtherDeal() throws Exception {
+        seed = TieFinder.find();
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        for (int steps = 0; ; steps++) {
+            assertThat(steps).as("steps").isLessThan(10_000);
+            PlayerView game = views.get(Seat.N).game().orElseThrow();
+            if (game.phase() == Phase.DEAL_OVER && game.score().ns() == game.score().ew()
+                    && game.score().ns() >= GameState.TARGET) {
+                break;
+            }
+            assertThat(game.phase()).isNotEqualTo(Phase.GAME_OVER);
+            views = tableStep(seats, views);
+        }
+        GameState.Score tie = views.get(Seat.N).game().orElseThrow().score();
+        assertThat(tie.ns()).isGreaterThanOrEqualTo(GameState.TARGET);
+
+        scheduler.advance(TRICK_PAUSE);
+        nextViews(seats);
+        scheduler.advance(SCORE_PAUSE);
+        PlayerView next = nextViews(seats).get(Seat.N).game().orElseThrow();
+        assertThat(next.phase()).isEqualTo(Phase.BIDDING);
+        assertThat(next.score()).isEqualTo(tie);
     }
 
     @Test
@@ -551,6 +769,103 @@ class TableActorTest {
     }
 
     // --- helpers ---------------------------------------------------------------------------------------------
+
+    private static boolean isOverWithoutPause(Map<Seat, TableView> views) {
+        return views.get(Seat.N).game().orElseThrow().phase() == Phase.GAME_OVER && views.get(Seat.N).pause().isEmpty();
+    }
+
+    /** From the start of the game, plays the first deal by commands until its trick pause. */
+    private Map<Seat, TableView> playDealOut(Map<Seat, Recorder> seats) throws InterruptedException {
+        return playByCommands(seats, readyAll(seats), game -> game.phase() == Phase.DEAL_OVER);
+    }
+
+    /**
+     * Plays by commands until {@code stop} holds on North's game: the first speaker bids the first legal bid, the
+     * others pass, each card is the first legal one; forced moves go out on their own. The clock never moves.
+     */
+    private Map<Seat, TableView> playByCommands(Map<Seat, Recorder> seats, Map<Seat, TableView> views,
+            Predicate<PlayerView> stop) throws InterruptedException {
+        for (int moves = 0; !stop.test(views.get(Seat.N).game().orElseThrow()); moves++) {
+            assertThat(moves).as("moves").isLessThan(200);
+            if (forcedSeat(views).isPresent()) {
+                views = nextViews(seats);
+                continue;
+            }
+            Seat seat = onlySeatToAct(views);
+            PlayerView game = views.get(seat).game().orElseThrow();
+            Action action = game.phase() != Phase.BIDDING ? game.legalActions().getFirst()
+                    : game.bids().isEmpty() ? firstBid(game) : new Action.Pass(seat);
+            table.tell(new Play("m-" + moves, token(seat), seat, action, seats.get(seat)));
+            views = nextViews(seats);
+        }
+        return views;
+    }
+
+    /**
+     * One step of a game left to the table, as {@link TieFinder} replays it: a pause runs out, a forced move goes out,
+     * the first speaker of a deal bids its first legal bid by command, or the seat to act runs out of time.
+     */
+    private Map<Seat, TableView> tableStep(Map<Seat, Recorder> seats, Map<Seat, TableView> views)
+            throws InterruptedException {
+        TableView north = views.get(Seat.N);
+        if (north.pause().isPresent()) {
+            scheduler.advance(north.pause().get().durationMs());
+            return nextViews(seats);
+        }
+        if (forcedSeat(views).isPresent()) {
+            return nextViews(seats);
+        }
+        Seat seat = onlySeatToAct(views);
+        PlayerView game = views.get(seat).game().orElseThrow();
+        if (game.phase() == Phase.BIDDING && game.bids().isEmpty()) {
+            table.tell(new Play("bid-" + game.dealer(), token(seat), seat, firstBid(game), seats.get(seat)));
+        } else {
+            scheduler.advance(TURN);
+        }
+        return nextViews(seats);
+    }
+
+    private static Action firstBid(PlayerView game) {
+        return game.legalActions().stream().filter(Action.PlaceBid.class::isInstance).findFirst().orElseThrow();
+    }
+
+    /**
+     * Finds a game seed whose game, left to the table as {@link #tableStep} plays it, ends a deal on an exact tie at
+     * or above 1000 (FR-16): the engine then leaves the deal in {@code DEAL_OVER}, so one more deal is played.
+     */
+    private static final class TieFinder {
+
+        static long find() {
+            for (long candidate = 1; candidate < 5_000; candidate++) {
+                if (endsADealOnATie(candidate)) {
+                    return candidate;
+                }
+            }
+            throw new AssertionError("no seed leads to an exact tie at or above 1000");
+        }
+
+        private static boolean endsADealOnATie(long seed) {
+            GameState state = Engine.newGame(seed);
+            for (int moves = 0; moves < 10_000 && state.phase() != Phase.GAME_OVER; moves++) {
+                if (state.phase() == Phase.DEAL_OVER) {
+                    if (state.score().ns() == state.score().ew() && state.score().ns() >= GameState.TARGET) {
+                        return true;
+                    }
+                    state = Engine.nextDeal(state, Rng.of(state.dealSeed(), state.rngCounter())).state();
+                    continue;
+                }
+                Optional<Seat> forced = Engine.forcedSeat(state);
+                Seat seat = state.toAct().iterator().next();
+                Action action = forced.isPresent() ? new Action.AutoPlay(forced.get(), Action.AutoPlay.Reason.FORCED)
+                        : state.phase() == Phase.BIDDING && state.bids().isEmpty()
+                                ? firstBid(Engine.viewFor(state, seat))
+                                : new Action.AutoPlay(seat, Action.AutoPlay.Reason.TIMEOUT);
+                Decision decision = Engine.decide(state, action, Rng.of(state.dealSeed(), state.rngCounter()));
+                state = ((Decision.Accepted) decision).state();
+            }
+            return false;
+        }
+    }
 
     private static Map<Seat, Long> fullChrono(Set<Seat> toAct) {
         Map<Seat, Long> chrono = new EnumMap<>(Seat.class);

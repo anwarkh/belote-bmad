@@ -56,7 +56,9 @@ Les identifiants du protocole sont en anglais.
 | `table-view-watcher.json` | serveur → client | `tableView` d'une session sans siège : ni `seat` ni `game` |
 | `table-view-bidding.json` | serveur → client | `tableView` d'un siège pendant les enchères |
 | `table-view-playing.json` | serveur → client | `tableView` d'un siège pendant le jeu de la carte |
-| `table-view-deal-over.json` | serveur → client | `tableView` d'un siège après le 8ᵉ pli : `phase: "DEAL_OVER"`, `recent.dealResult` et `score` |
+| `table-view-pause-trick.json` | serveur → client | `tableView` d'un siège juste après le 8ᵉ pli : `phase: "DEAL_OVER"`, `pause: "trick"`, le 8ᵉ pli dans `recent.lastTrick`, `recent.dealResult` et `score` (entrée 3) |
+| `table-view-pause-deal-score.json` | serveur → client | la même donne, pendant l'affichage du décompte : `pause: "dealScore"` (entrée 3) |
+| `table-view-game-over.json` | serveur → client | `tableView` d'une partie terminée, après ses deux pauses : `phase: "GAME_OVER"`, sans `pause` (entrée 3) |
 | `table-view-auto-played.json` | serveur → client | `tableView` juste après un coup joué par la table : `recent.lastMove.auto: true` (entrée 2) |
 | `rejected-<code>.json` | serveur → client | `{ type: "rejected", cmdId, code }`, un fichier par code ci-dessous |
 
@@ -67,13 +69,15 @@ Les identifiants du protocole sont en anglais.
   au plus une table. La session assise à un siège reçoit la vue de ce siège sur chacune de ses connexions ; les autres
   reçoivent la vue sans siège. Après chaque changement, chaque connexion reçoit une vue complète de `version`
   supérieure ; le client ne remplace sa vue que si la `version` est strictement supérieure (AD-6).
-- **`game` :** `{ hand, phase, dealer, toAct, turnRemainingMs?, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
+- **`game` :** `{ hand, phase, dealer, toAct, turnRemainingMs?, pause?, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
   - `hand` : la main du siège seulement, en codes carte (`JH`). Aucune autre main, ni graine, ni état de l'aléa.
   - `phase` : `BIDDING | PLAYING | DEAL_OVER | GAME_OVER` ; `trump` : `S | H | D | C`.
   - `bids` : `[{ seat, value, trump }]` ; `contract` : `{ taker, value, trump, level: SIMPLE | DOUBLED | REDOUBLED }`.
   - `currentTrick` et `recent.lastTrick` : `{ leader, plays: [{ seat, card }] }`.
   - `turnRemainingMs` : `{ [seat]: ms }`, le temps restant du chrono de chaque siège de `toAct`, en millisecondes
     entières, au moment où la vue est construite. Absent quand `toAct` est vide (`DEAL_OVER`, `GAME_OVER`).
+  - `pause` : `"trick" | "dealScore"`, la pause d'affichage en cours après le 8ᵉ pli (entrée 3). Absent sinon ; jamais
+    avec `turnRemainingMs`.
   - `recent` : `{ lastTrick?, lastMove?: { seat, action, auto }, belote?: { seat, declaration }, dealResult? }`.
   - `dealResult` : `{ contract, made, line, ns, ew }`, où `ns`/`ew` valent `{ cardPoints, rounded, belote, points }`.
   - `legalActions` et `lastMove.action` : `{ kind: "bid", value, trump } | { kind: "pass" } | { kind: "playCard", card }`.
@@ -86,8 +90,10 @@ Les identifiants du protocole sont en anglais.
   - `NOT_YOUR_SEAT` : le siège n'est pas lié à la session ;
   - `GAME_STARTED` : Prêt alors que la partie a commencé ;
   - `NO_GAME` : action de jeu avant le début de la partie ;
-  - `WRONG_PHASE` : action hors de sa phase, dont toute action après le 8ᵉ pli (la donne suivante vient avec l'entrée 3) ;
-  - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`.
+  - `PAUSED` : action pendant une pause d'affichage après le 8ᵉ pli (entrée 3). Ce n'est pas une erreur du joueur :
+    le client n'affiche aucun texte ;
+  - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`, `WRONG_PHASE` (action hors de sa phase, par
+    exemple une carte pendant les enchères), `GAME_OVER` (action une fois la partie terminée).
 
 ## Chrono et jeu automatique (epic 3, entrée 2)
 
@@ -102,4 +108,21 @@ Les identifiants du protocole sont en anglais.
   jouable, ou le passe après un capot. Ce n'est pas le cas d'un roi ou d'une dame d'atout seul jouable quand la belote
   ou la rebelote peut être annoncée avec : le joueur garde son chrono. Chaque coup automatique est un changement à part
   entière, avec sa `version` et sa vue.
-- **Après le 8ᵉ pli :** aucun chrono ; la donne suivante vient avec l'entrée 3.
+- **Après le 8ᵉ pli :** aucun chrono pendant les pauses d'affichage (entrée 3, ci-dessous).
+
+## Enchaînement des donnes (epic 3, entrée 3)
+
+- **Plis 1 à 7 :** aucune pause. Le pli complet passe dans `recent.lastTrick`, et le client l'affiche dans une zone
+  « Dernier pli » à côté du pli en cours jusqu'au pli complet suivant. Le siège qui entame peut jouer aussitôt ; son
+  chrono de 15 s part avec la vue du pli complet.
+- **Après le 8ᵉ pli**, la table tient deux pauses d'affichage (AD-5), chacune annoncée par `game.pause` :
+  1. la vue qui accepte la dernière carte porte `phase: "DEAL_OVER"` (ou `"GAME_OVER"`) et `pause: "trick"` ; le
+     8ᵉ pli est dans `recent.lastTrick`, le décompte dans `recent.dealResult`, le score cumulé dans `score` ;
+  2. 1,5 s plus tard (`TRICK_DISPLAY_MS`), une vue de `version` supérieure porte `pause: "dealScore"` ;
+  3. 5 s plus tard (`DEAL_SCORE_DISPLAY_MS`), une nouvelle vue : en `DEAL_OVER`, la donne suivante, sans `pause`, en
+     `BIDDING` avec le donneur suivant, le score et `recent.dealResult` conservés, et le chrono du premier à parler ;
+     en `GAME_OVER`, la même partie sans `pause`, et plus rien ensuite : ni chrono ni donne.
+- **Pendant une pause :** aucun chrono ni coup automatique ; toute action d'un siège reçoit `rejected PAUSED`, sans
+  changement. Une partie terminée, hors pause, refuse les actions avec `GAME_OVER`.
+- **Fin de partie :** c'est le moteur qui la décide (FR-16). Une égalité exacte à 1000 ou plus laisse la donne en
+  `DEAL_OVER` : une donne de plus est jouée, comme toute autre.

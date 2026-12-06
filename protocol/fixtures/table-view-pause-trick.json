@@ -1,0 +1,42 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 44,
+  "seat": "S",
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "pseudo": "Lou", "ready": true },
+    { "seat": "S", "pseudo": "Dominique", "ready": true },
+    { "seat": "W", "pseudo": "Sacha", "ready": true }
+  ],
+  "game": {
+    "hand": [],
+    "phase": "DEAL_OVER",
+    "dealer": "E",
+    "toAct": [],
+    "pause": "trick",
+    "bids": [{ "seat": "N", "value": 90, "trump": "H" }],
+    "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
+    "recent": {
+      "lastTrick": {
+        "leader": "S",
+        "plays": [
+          { "seat": "S", "card": "QC" },
+          { "seat": "E", "card": "7C" },
+          { "seat": "N", "card": "AC" },
+          { "seat": "W", "card": "8C" }
+        ]
+      },
+      "lastMove": { "seat": "W", "action": { "kind": "playCard", "card": "8C" }, "auto": true },
+      "dealResult": {
+        "contract": { "taker": "N", "value": 90, "trump": "H", "level": "SIMPLE" },
+        "made": true,
+        "line": "SIMPLE_MADE",
+        "ns": { "cardPoints": 98, "rounded": 100, "belote": 0, "points": 100 },
+        "ew": { "cardPoints": 64, "rounded": 60, "belote": 0, "points": 60 }
+      }
+    },
+    "score": { "ns": 100, "ew": 60 },
+    "legalActions": []
+  }
+}

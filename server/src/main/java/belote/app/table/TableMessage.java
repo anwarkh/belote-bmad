@@ -72,7 +72,9 @@ public sealed interface TableMessage {
         /** A seat's 15 s turn chrono ({@link belote.app.Timing#TURN_MS}). */
         TURN,
         /** The immediate move of a seat with a single legal action (FR-20). */
-        FORCED
+        FORCED,
+        /** The end of a display {@link Pause} ({@link Pause#durationMs()}). */
+        DISPLAY
     }
 
     /**
@@ -92,6 +94,16 @@ public sealed interface TableMessage {
      */
     record ForcedPlay(TimerToken<Timer> timer) implements TableMessage {
         public ForcedPlay {
+            Objects.requireNonNull(timer, "timer");
+        }
+    }
+
+    /**
+     * The display pause on at {@code timer}'s version is over. Ignored unless {@code timer} is current. Told by the
+     * {@link belote.app.Scheduler}.
+     */
+    record DisplayOver(TimerToken<Timer> timer) implements TableMessage {
+        public DisplayOver {
             Objects.requireNonNull(timer, "timer");
         }
     }
