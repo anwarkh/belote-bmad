@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run D:/work/belote-bmad/_bmad/scripts/resolve_config.py *)",
+      "Bash(uv run D:/work/belote-bmad/_bmad/scripts/resolve_customization.py *)",
+      "Bash(uv run C:/Users/kharr/.claude/skills/bmad-ticket/scripts/read_store.py *)",
+      "Bash(uv run C:/Users/kharr/.claude/skills/bmad/scripts/knowledge.py *)"
+    ]
+  }
+}

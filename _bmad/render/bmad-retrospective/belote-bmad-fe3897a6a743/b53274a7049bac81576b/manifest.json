@@ -1,0 +1,36 @@
+{
+  "generation_hash": "b53274a7049bac81576b",
+  "inputs": {
+    "jinja2_version": "3.1.6",
+    "project_root": "D:\\work\\belote-bmad",
+    "renderer_sha256": "2c6fe593bfce1deb4783f1138b10b8c628cfa324a4688c9bf1d63ab57f8bc466",
+    "resolved_values": {
+      "customization.workflow.activation_steps_append": [],
+      "customization.workflow.activation_steps_prepend": [],
+      "customization.workflow.on_complete": "",
+      "customization.workflow.persistent_facts": []
+    },
+    "skill_root": "C:\\Users\\kharr\\.agents\\skills\\bmad-retrospective",
+    "source_sha256": {
+      "references/acceptance-verdict.md": "3d589d204d0040c10e4bbfab3e446fb0e41163598c8edebeeceeb184a9bcd3f1",
+      "references/aggregate-views.md": "985733daf701b0d3508764d428033128a7ea48fadea493e00a59a1b17d88fd34",
+      "references/evidence-gathering.md": "d5933391a74c535b1df782e9c0f84c5b375c82940420bc7953ff88c970202687",
+      "references/retro-document.md": "41d2fc84c1739791816a1908a40fa5393fe3ab3d74890067bc4151130b651e66",
+      "references/team-discussion.md": "dec27941b7a5056b2bdd5d160d9769806aa95e2ed3452234fbf3bf47b0831d7d",
+      "workflow.md": "9743428b9af8021cb978af362346837a48aabb254b5685a2ffaec5a9f26ced6f"
+    }
+  },
+  "outputs": {
+    "references/acceptance-verdict.md": "3d589d204d0040c10e4bbfab3e446fb0e41163598c8edebeeceeb184a9bcd3f1",
+    "references/aggregate-views.md": "89332980f721e9e0fa16f07af07ea53913e94d8a5f763e4b95b5aa4c90c64b46",
+    "references/evidence-gathering.md": "79194ba4858f32043d12c30d2c4dfb127d4f4a7ebcc3a4919cc22e3387f8a5dc",
+    "references/retro-document.md": "b978136bbdcf21a1953946f4041241958bcb9abe37b801a98eb47b9c51d79099",
+    "references/team-discussion.md": "dec27941b7a5056b2bdd5d160d9769806aa95e2ed3452234fbf3bf47b0831d7d",
+    "workflow.md": "4dac2ec33327af93b5e336de08a01205a3a91f93cc6316664ead36e5f062545a"
+  },
+  "project_root": "D:\\work\\belote-bmad",
+  "project_slug": "belote-bmad",
+  "root_hash": "fe3897a6a743",
+  "schema_version": 1,
+  "skill": "bmad-retrospective"
+}
