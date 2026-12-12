@@ -46,6 +46,7 @@ export type RejectionCode =
   | 'NOT_YOUR_TURN'
   | 'ILLEGAL_BID'
   | 'ILLEGAL_CARD'
+  | 'ILLEGAL_DECLARATION'
   | 'WRONG_PHASE'
   | 'GAME_OVER'
   | 'PAUSED';
@@ -65,10 +66,25 @@ export type TakeSeat = { type: 'takeSeat'; cmdId: string; tableId: string; seat:
 export type SetReady = { type: 'setReady'; cmdId: string; tableId: string; seat: Seat };
 export type PlaceBid = { type: 'placeBid'; cmdId: string; tableId: string; seat: Seat; value: number; trump: Suit };
 export type Pass = { type: 'pass'; cmdId: string; tableId: string; seat: Seat };
-export type PlayCard = { type: 'playCard'; cmdId: string; tableId: string; seat: Seat; card: string };
+/** Plays `card`, declaring `declaration` with it (FR-11); absent plays it without declaration. */
+export type PlayCard = {
+  type: 'playCard';
+  cmdId: string;
+  tableId: string;
+  seat: Seat;
+  card: string;
+  declaration?: DeclarationKind;
+};
+export type Double = { type: 'double'; cmdId: string; tableId: string; seat: Seat };
+export type Redouble = { type: 'redouble'; cmdId: string; tableId: string; seat: Seat };
 
 /** A player action on the wire: an entry of `legalActions`, or `recent.lastMove.action`. */
-export type LegalAction = { kind: 'bid'; value: number; trump: Suit } | { kind: 'pass' } | { kind: 'playCard'; card: string };
+export type LegalAction =
+  | { kind: 'bid'; value: number; trump: Suit }
+  | { kind: 'pass' }
+  | { kind: 'double' }
+  | { kind: 'redouble' }
+  | { kind: 'playCard'; card: string; declaration?: DeclarationKind };
 
 export type SeatInfo = { seat: Seat; pseudo?: string; ready: boolean };
 export type BidInfo = { seat: Seat; value: number; trump: Suit };
@@ -77,10 +93,12 @@ export type TrickInfo = { leader: Seat; plays: { seat: Seat; card: string }[] };
 export type Move = { seat: Seat; action: LegalAction; auto: boolean };
 export type TeamResult = { cardPoints: number; rounded: number; belote: number; points: number };
 export type DealResult = { contract: ContractInfo; made: boolean; line: Line; ns: TeamResult; ew: TeamResult };
+export type Declared = { seat: Seat; declaration: DeclarationKind };
 export type Recent = {
   lastTrick?: TrickInfo;
   lastMove?: Move;
-  belote?: { seat: Seat; declaration: DeclarationKind };
+  /** The last declaration of the deal only; `Game.declarations` holds them all. */
+  belote?: Declared;
   dealResult?: DealResult;
 };
 export type Score = { ns: number; ew: number };
@@ -100,6 +118,8 @@ export type Game = {
   contract?: ContractInfo;
   currentTrick?: TrickInfo;
   recent: Recent;
+  /** Every belote and rebelote of the deal, in order; public to every seat (FR-11). */
+  declarations: Declared[];
   score: Score;
   legalActions: LegalAction[];
 };
@@ -115,7 +135,16 @@ export type TableView = {
 };
 
 /** Table commands; each carries a client-chosen `cmdId`. */
-export type TableCommand = CreateTable | OpenTable | TakeSeat | SetReady | PlaceBid | Pass | PlayCard;
+export type TableCommand =
+  | CreateTable
+  | OpenTable
+  | TakeSeat
+  | SetReady
+  | PlaceBid
+  | Pass
+  | Double
+  | Redouble
+  | PlayCard;
 
 /** A table command before `connection.send` gives it its `cmdId`. */
 export type CommandInput = TableCommand extends infer C ? (C extends TableCommand ? Omit<C, 'cmdId'> : never) : never;
@@ -153,6 +182,7 @@ const REJECTION_CODES: readonly RejectionCode[] = [
   'NOT_YOUR_TURN',
   'ILLEGAL_BID',
   'ILLEGAL_CARD',
+  'ILLEGAL_DECLARATION',
   'WRONG_PHASE',
   'GAME_OVER',
   'PAUSED',
@@ -234,11 +264,24 @@ function legalAction(value: unknown): LegalAction {
       return { kind: 'bid', value: int(data.value), trump: suit(data.trump) };
     case 'pass':
       return { kind: 'pass' };
+    case 'double':
+      return { kind: 'double' };
+    case 'redouble':
+      return { kind: 'redouble' };
     case 'playCard':
-      return { kind: 'playCard', card: card(data.card) };
+      return compact({ kind: 'playCard' as const, card: card(data.card), declaration: optional(data.declaration, declaration) });
     default:
       return fail();
   }
+}
+
+function declaration(value: unknown): DeclarationKind {
+  return oneOf(DECLARATIONS, value);
+}
+
+function declared(value: unknown): Declared {
+  const data = record(value);
+  return { seat: seat(data.seat), declaration: declaration(data.declaration) };
 }
 
 function contract(value: unknown): ContractInfo {
@@ -270,10 +313,7 @@ function recent(value: unknown): Recent {
       const move = record(v);
       return { seat: seat(move.seat), action: legalAction(move.action), auto: bool(move.auto) };
     }),
-    belote: optional(data.belote, (v) => {
-      const declared = record(v);
-      return { seat: seat(declared.seat), declaration: oneOf(DECLARATIONS, declared.declaration) };
-    }),
+    belote: optional(data.belote, declared),
     dealResult: optional(data.dealResult, (v) => {
       const result = record(v);
       return {
@@ -315,6 +355,7 @@ function game(value: unknown): Game {
     contract: optional(data.contract, contract),
     currentTrick: optional(data.currentTrick, trick),
     recent: recent(data.recent),
+    declarations: list(data.declarations, declared),
     score: (() => {
       const score = record(data.score);
       return { ns: int(score.ns), ew: int(score.ew) };
@@ -376,8 +417,17 @@ function parseData(data: Record<string, unknown>): Message | null {
       return { type: 'placeBid', ...seatCommand(data), value: int(data.value), trump: suit(data.trump) };
     case 'pass':
       return { type: 'pass', ...seatCommand(data) };
+    case 'double':
+      return { type: 'double', ...seatCommand(data) };
+    case 'redouble':
+      return { type: 'redouble', ...seatCommand(data) };
     case 'playCard':
-      return { type: 'playCard', ...seatCommand(data), card: card(data.card) };
+      return compact({
+        type: 'playCard' as const,
+        ...seatCommand(data),
+        card: card(data.card),
+        declaration: optional(data.declaration, declaration),
+      });
     case 'tableView':
       return tableView(data);
     default:

@@ -12,9 +12,7 @@ import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -312,6 +310,7 @@ class GameWebSocketTest {
         assertThat(dealt).as("four disjoint hands of 8").hasSize(32);
 
         boolean bidPlaced = false;
+        boolean declarationRefused = false;
         int moves = 0;
         int autoMoves = 0;
         while (!"DEAL_OVER".equals(views.getFirst().get("game").get("phase").asString())) {
@@ -323,8 +322,9 @@ class GameWebSocketTest {
             }
             int actor = seats.indexOf(toAct);
             JsonNode legal = views.get(actor).get("game").get("legalActions");
-            if (legal.size() == 1 && awaitForcedMove(players, actor, views.get(actor).get("game"))) {
-                // A single legal action is played by the table at once (FR-20): take its views as they come.
+            if (legal.size() == 1) {
+                // A single legal action is played by the table at once (FR-20): take its views as they come. A lone
+                // trump king or queen that may be declared comes twice, plain and declared, so it is never single.
                 views = nextViews(players);
                 for (JsonNode view : views) {
                     JsonNode last = view.get("game").get("recent").get("lastMove");
@@ -354,6 +354,10 @@ class GameWebSocketTest {
             }
             if (action.has("card")) {
                 play.put("card", action.get("card").asString());
+                if (!declarationRefused) {
+                    assertDeclarationRefusals(players.get(actor), play, legal);
+                    declarationRefused = true;
+                }
             }
             bidPlaced |= action.get("kind").asString().equals("bid");
             players.get(actor).send(MAPPER.writeValueAsString(play));
@@ -361,6 +365,7 @@ class GameWebSocketTest {
             assertThat(views.getFirst().get("game").get("recent").get("lastMove").get("auto").asBoolean()).isFalse();
         }
 
+        assertThat(declarationRefused).isTrue();
         assertThat(autoMoves).as("at least the last trick goes out on its own").isGreaterThanOrEqualTo(3);
         JsonNode score = views.getFirst().get("game").get("score");
         String dealer = views.getFirst().get("game").get("dealer").asString();
@@ -410,30 +415,35 @@ class GameWebSocketTest {
         assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-4"));
         client.send("{\"type\":\"playCard\",\"cmdId\":\"x\",\"tableId\":\"t\",\"seat\":\"S\",\"card\":\"ZZ\"}");
         assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+        client.send(command("play-card-belote.json", "nope", null).replace("BELOTE", "FOO"));
+        assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+        client.send(command("play-card-belote.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-10"));
+        client.send(command("double.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-8"));
+        client.send(command("redouble.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-9"));
     }
 
     /**
-     * Whether the table is about to play the single legal action of {@code actor} by itself. The wire leaves the
-     * belote declaration out of {@code legalActions}, so a lone trump king or queen may be the belote exception, which
-     * is not forced (FR-20): then the forced move's view is awaited up to 5 s, and put back if it comes. Any other
-     * single action is forced.
+     * Retro A8: the legal card {@code play} sent with a declaration not offered with it is refused
+     * {@code ILLEGAL_DECLARATION}, with its {@code cmdId}; an unknown declaration is {@code BAD_MESSAGE}, without one.
+     * Neither changes anything: no view follows.
      */
-    private static boolean awaitForcedMove(List<Client> players, int actor, JsonNode game)
-            throws InterruptedException {
-        JsonNode only = game.get("legalActions").get(0);
-        boolean trumpKingOrQueen = only.get("kind").asString().equals("playCard")
-                && "KQ".indexOf(only.get("card").asString().charAt(0)) >= 0
-                && only.get("card").asString().substring(1).equals(game.get("contract").get("trump").asString());
-        if (!trumpKingOrQueen) {
-            return true;
+    private static void assertDeclarationRefusals(Client player, ObjectNode play, JsonNode legal) throws Exception {
+        String card = play.get("card").asString();
+        String declaration = "BELOTE";
+        for (JsonNode candidate : legal) {
+            if (candidate.has("card") && candidate.get("card").asString().equals(card)
+                    && "BELOTE".equals(candidate.path("declaration").asString(null))) {
+                declaration = "REBELOTE";
+            }
         }
-        Client client = players.get(actor);
-        JsonNode next = client.next(5_000);
-        if (next == null) {
-            return false;
-        }
-        client.pushBack(next);
-        return true;
+        ObjectNode declared = play.deepCopy().put("declaration", declaration).put("cmdId", "d-1");
+        player.send(MAPPER.writeValueAsString(declared));
+        assertThat(player.next()).isEqualTo(rejected("rejected-illegal-declaration.json", "d-1"));
+        player.send(MAPPER.writeValueAsString(play.deepCopy().put("declaration", "FOO").put("cmdId", "d-2")));
+        assertThat(player.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
     }
 
     /** The next tableView of each client, in order; none may leak another hand or a seed (AD-6). */
@@ -584,8 +594,6 @@ class GameWebSocketTest {
             session.sendMessage(new TextMessage(json));
         }
 
-        private final Deque<JsonNode> pushedBack = new ArrayDeque<>();
-
         JsonNode next() throws InterruptedException {
             JsonNode node = next(5_000);
             assertThat(node).as("server reply").isNotNull();
@@ -594,9 +602,6 @@ class GameWebSocketTest {
 
         /** The next message other than a ping within {@code timeoutMs}, or {@code null}. */
         JsonNode next(long timeoutMs) throws InterruptedException {
-            if (!pushedBack.isEmpty()) {
-                return pushedBack.pop();
-            }
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
             while (true) {
                 String payload = received.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
@@ -608,10 +613,6 @@ class GameWebSocketTest {
                     return node;
                 }
             }
-        }
-
-        void pushBack(JsonNode node) {
-            pushedBack.push(node);
         }
     }
 }

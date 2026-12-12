@@ -1,5 +1,5 @@
 // French UI text (NFR-6). Display only: no rule of the game lives here (AD-2).
-import type { DealResult, LegalAction, Line, RejectionCode, Seat, Suit } from './protocol';
+import type { DealResult, DeclarationKind, Declared, LegalAction, Level, Line, RejectionCode, Seat, Suit } from './protocol';
 
 export const SEAT_NAMES: Record<Seat, string> = { N: 'Nord', E: 'Est', S: 'Sud', W: 'Ouest' };
 
@@ -30,6 +30,7 @@ export const REJECTION_TEXT: Record<RejectionCode, string> = {
   NOT_YOUR_TURN: "Ce n'est pas votre tour.",
   ILLEGAL_BID: 'Enchère impossible.',
   ILLEGAL_CARD: 'Carte impossible.',
+  ILLEGAL_DECLARATION: 'Annonce impossible.',
   WRONG_PHASE: 'Action impossible maintenant.',
   GAME_OVER: 'La partie est terminée.',
   // Not a player error: the table is showing the end of a deal. Never shown (TableScreen skips it).
@@ -69,13 +70,48 @@ export function bidValueLabel(value: number): string {
   return value === 250 ? 'Capot' : String(value);
 }
 
+/** The contract level after the value: nothing for a simple contract. */
+export function levelText(level: Level): string {
+  switch (level) {
+    case 'SIMPLE':
+      return '';
+    case 'DOUBLED':
+      return 'contré';
+    case 'REDOUBLED':
+      return 'surcontré';
+  }
+}
+
+export const DECLARATION_TEXT: Record<DeclarationKind, string> = { BELOTE: 'Belote', REBELOTE: 'Rebelote' };
+
+/** A declaring card's button, e.g. « Belote — R♥ ». Names what the server offers, never computes it (AD-2). */
+export function declarationButtonText(card: string, declaration: DeclarationKind): string {
+  return `${DECLARATION_TEXT[declaration]} — ${rankLabel(card)}${SUIT_SYMBOLS[cardSuit(card)]}`;
+}
+
+/**
+ * The mark beside a seat's name from the deal's declarations: « Belote-rebelote » once both are declared, else the
+ * one declared; `undefined` when the seat declared nothing.
+ */
+export function declarationMark(seat: Seat, declarations: Declared[]): string | undefined {
+  const kinds = declarations.filter((d) => d.seat === seat).map((d) => d.declaration);
+  if (kinds.includes('BELOTE') && kinds.includes('REBELOTE')) return 'Belote-rebelote';
+  return kinds.length > 0 ? DECLARATION_TEXT[kinds[0]] : undefined;
+}
+
 export function actionText(seat: Seat, action: LegalAction): string {
   switch (action.kind) {
     case 'pass':
       return `${SEAT_NAMES[seat]} passe`;
     case 'bid':
       return `${SEAT_NAMES[seat]} annonce ${bidValueLabel(action.value)} ${SUIT_SYMBOLS[action.trump]}`;
+    case 'double':
+      return `${SEAT_NAMES[seat]} contre`;
+    case 'redouble':
+      return `${SEAT_NAMES[seat]} surcontre`;
     case 'playCard':
-      return `${SEAT_NAMES[seat]} joue ${cardName(action.card)}`;
+      return action.declaration === undefined
+        ? `${SEAT_NAMES[seat]} joue ${cardName(action.card)}`
+        : `${SEAT_NAMES[seat]} joue ${cardName(action.card)} — ${DECLARATION_TEXT[action.declaration].toLowerCase()}`;
   }
 }

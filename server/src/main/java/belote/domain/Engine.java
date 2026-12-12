@@ -187,8 +187,8 @@ public final class Engine {
     /** {@code seat}'s view: its own hand and the public state only (AD-6). */
     public static PlayerView viewFor(GameState state, Seat seat) {
         return new PlayerView(seat, state.hand(seat), state.phase(), state.dealer(), state.toAct(), state.bids(),
-                state.doubler(), state.contract(), state.currentTrick(), state.recent(), state.score(),
-                legalActions(state, seat));
+                state.doubler(), state.contract(), state.currentTrick(), state.recent(), state.declarations(),
+                state.score(), legalActions(state, seat));
     }
 
     // --- bidding ---------------------------------------------------------------------------------------------
@@ -427,8 +427,14 @@ public final class Engine {
         if (!state.toAct().contains(action.seat())) {
             return RejectCode.NOT_YOUR_TURN;
         }
-        if (action instanceof PlayCard) {
-            return state.phase() == Phase.PLAYING ? RejectCode.ILLEGAL_CARD : RejectCode.WRONG_PHASE;
+        if (action instanceof PlayCard play) {
+            if (state.phase() != Phase.PLAYING) {
+                return RejectCode.WRONG_PHASE;
+            }
+            boolean declaring = play.declaration() != Declaration.NONE;
+            return declaring && legalActions(state, play.seat()).contains(new PlayCard(play.seat(), play.card()))
+                    ? RejectCode.ILLEGAL_DECLARATION
+                    : RejectCode.ILLEGAL_CARD;
         }
         // bids, passes, doubles and redoubles are only offered while bidding
         return state.phase() == Phase.BIDDING ? RejectCode.ILLEGAL_BID : RejectCode.WRONG_PHASE;

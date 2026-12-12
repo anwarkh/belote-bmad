@@ -748,6 +748,38 @@ class TableActorTest {
     }
 
     @Test
+    void aDoubledThenRedoubledDealReachesTheRedoubledContractAndEverySeatSeesIt() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Seat taker = onlySeatToAct(views);
+        Seat doubler = taker.next();
+        table.tell(new Play("c-1", token(taker), taker, new Action.PlaceBid(taker, Bid.MIN_VALUE, Suit.HEARTS),
+                seats.get(taker)));
+        views = nextViews(seats);
+        assertThat(views.get(doubler).game().orElseThrow().legalActions()).contains(new Action.Double(doubler));
+        table.tell(new Play("c-2", token(doubler), doubler, new Action.Double(doubler), seats.get(doubler)));
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            assertThat(view.game().orElseThrow().doubler()).contains(doubler);
+        }
+        Seat redoubler = taker.partner();
+        assertThat(views.get(redoubler).game().orElseThrow().legalActions())
+                .containsExactly(new Action.Pass(redoubler), new Action.Redouble(redoubler));
+
+        table.tell(new Play("c-3", token(redoubler), redoubler, new Action.Redouble(redoubler),
+                seats.get(redoubler)));
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            PlayerView game = view.game().orElseThrow();
+            assertThat(game.phase()).isEqualTo(Phase.PLAYING);
+            assertThat(game.contract()).contains(new Contract(taker, Bid.MIN_VALUE, Suit.HEARTS,
+                    Contract.Level.REDOUBLED));
+            assertThat(game.recent().lastMove()).contains(new Recent.Move(redoubler, new Action.Redouble(redoubler),
+                    false));
+        }
+    }
+
+    @Test
     void fourPassesByTimeoutRedealAndStartTheNewFirstSpeakersChrono() throws Exception {
         Map<Seat, Recorder> seats = seatFour();
         Map<Seat, TableView> views = readyAll(seats);

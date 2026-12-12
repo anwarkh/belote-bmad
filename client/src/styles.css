@@ -329,6 +329,29 @@ input {
   color: var(--paper);
 }
 
+.level {
+  font-weight: 700;
+}
+
+.declaration-mark {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.declare-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.declare-button {
+  flex: 1 1 auto;
+  max-width: 100%;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 /* Eight cards always fit: eight equal columns of the available width. */
 .hand {
   display: grid;

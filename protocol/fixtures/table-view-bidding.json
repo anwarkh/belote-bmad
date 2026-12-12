@@ -19,6 +19,7 @@
     "recent": {
       "lastMove": { "seat": "W", "action": { "kind": "pass" }, "auto": false }
     },
+    "declarations": [],
     "score": { "ns": 0, "ew": 0 },
     "legalActions": [
       { "kind": "pass" },

@@ -1,0 +1,30 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 9,
+  "seat": "S",
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "pseudo": "Lou", "ready": true },
+    { "seat": "S", "pseudo": "Dominique", "ready": true },
+    { "seat": "W", "pseudo": "Sacha", "ready": true }
+  ],
+  "game": {
+    "hand": ["KH", "QH", "JH", "9H", "AD", "TD", "8C", "7C"],
+    "phase": "BIDDING",
+    "dealer": "S",
+    "toAct": ["N", "S"],
+    "turnRemainingMs": { "N": 15000, "S": 15000 },
+    "bids": [{ "seat": "S", "value": 160, "trump": "H" }],
+    "doubler": "W",
+    "recent": {
+      "lastMove": { "seat": "W", "action": { "kind": "double" }, "auto": false }
+    },
+    "declarations": [],
+    "score": { "ns": 0, "ew": 0 },
+    "legalActions": [
+      { "kind": "pass" },
+      { "kind": "redouble" }
+    ]
+  }
+}

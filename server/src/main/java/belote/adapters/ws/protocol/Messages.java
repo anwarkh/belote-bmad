@@ -35,6 +35,8 @@ public final class Messages {
             @JsonSubTypes.Type(PlaceBid.class),
             @JsonSubTypes.Type(Pass.class),
             @JsonSubTypes.Type(PlayCard.class),
+            @JsonSubTypes.Type(DoubleBid.class),
+            @JsonSubTypes.Type(RedoubleBid.class),
             @JsonSubTypes.Type(TableView.class)
     })
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -47,7 +49,8 @@ public final class Messages {
     }
 
     /** A command addressed to one seat of one table (AD-13). */
-    public sealed interface SeatCommand extends Command permits TakeSeat, SetReady, PlaceBid, Pass, PlayCard {
+    public sealed interface SeatCommand extends Command permits TakeSeat, SetReady, PlaceBid, Pass, PlayCard, DoubleBid,
+            RedoubleBid {
         String tableId();
 
         Seat seat();
@@ -108,9 +111,23 @@ public final class Messages {
     public record Pass(String cmdId, String tableId, Seat seat) implements SeatCommand {
     }
 
-    /** Client to server: play {@code card}, a card code such as {@code JH}, without declaring anything. */
+    /**
+     * Client to server: play {@code card}, a card code such as {@code JH}, declaring {@code declaration} with it
+     * (belote or rebelote, FR-11); {@code declaration} absent plays the card without declaring anything.
+     */
     @JsonTypeName("playCard")
-    public record PlayCard(String cmdId, String tableId, Seat seat, String card) implements SeatCommand {
+    public record PlayCard(String cmdId, String tableId, Seat seat, String card,
+            TableViews.DeclarationKind declaration) implements SeatCommand {
+    }
+
+    /** Client to server: double the last bid (FR-5). Named so as not to clash with {@link java.lang.Double}. */
+    @JsonTypeName("double")
+    public record DoubleBid(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server: redouble a doubled bid, which closes bidding (FR-5, FR-6). */
+    @JsonTypeName("redouble")
+    public record RedoubleBid(String cmdId, String tableId, Seat seat) implements SeatCommand {
     }
 
     /**

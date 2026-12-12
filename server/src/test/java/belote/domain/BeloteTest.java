@@ -35,8 +35,8 @@ class BeloteTest {
         GameState state = playing().trick(Seat.W, "7S").build(); // S cannot follow: any trump
         assertLegal(state, Seat.S, plain(Seat.S, "7H", "8H", "9H", "TH", "JH", "QH", "KH", "AH"),
                 play(Seat.S, "QH", BELOTE), play(Seat.S, "KH", BELOTE));
-        assertRejected(state, play(Seat.S, "KH", REBELOTE));
-        assertRejected(state, play(Seat.S, "QH", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KH", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "QH", REBELOTE));
         assertAccepted(state, play(Seat.S, "KH", NONE));
         assertAccepted(state, play(Seat.S, "QH", BELOTE));
 
@@ -52,8 +52,8 @@ class BeloteTest {
         assertThat(state.toAct()).containsExactly(Seat.S); // S won with the trump king
         assertLegal(state, Seat.S, plain(Seat.S, "7H", "8H", "9H", "TH", "JH", "QH", "AH"),
                 play(Seat.S, "QH", REBELOTE));
-        assertRejected(state, play(Seat.S, "QH", BELOTE));
-        assertRejected(state, play(Seat.S, "KH", REBELOTE)); // already played
+        assertIllegalDeclaration(state, play(Seat.S, "QH", BELOTE));
+        assertIllegalCard(state, play(Seat.S, "KH", REBELOTE)); // already played
 
         Accepted rebelote = assertAccepted(state, play(Seat.S, "QH", REBELOTE));
         assertThat(rebelote.events()).containsExactly(new Declared(Seat.S, REBELOTE),
@@ -70,7 +70,7 @@ class BeloteTest {
         state = assertAccepted(state, play(Seat.N, "7C")).state(); // S won with the trump queen, leads
         assertLegal(state, Seat.S, plain(Seat.S, "7H", "8H", "9H", "TH", "JH", "KH", "AH"),
                 play(Seat.S, "KH", REBELOTE));
-        assertRejected(state, play(Seat.S, "KH", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KH", BELOTE));
         state = assertAccepted(state, play(Seat.S, "KH", REBELOTE)).state();
         assertThat(state.belotePoints(Team.NS)).isEqualTo(GameState.BELOTE_POINTS);
     }
@@ -80,7 +80,7 @@ class BeloteTest {
         GameState state = playing().trick(Seat.W, "7S", "KH", "7D", "7C").build();
         assertLegal(state, Seat.S, plain(Seat.S, "7H", "8H", "9H", "TH", "JH", "QH", "AH"),
                 play(Seat.S, "QH", REBELOTE));
-        assertRejected(state, play(Seat.S, "QH", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "QH", BELOTE));
         Accepted rebelote = assertAccepted(state, play(Seat.S, "QH", REBELOTE));
         assertThat(rebelote.state().recent().belote()).contains(new Recent.Declared(Seat.S, REBELOTE));
     }
@@ -91,13 +91,13 @@ class BeloteTest {
                 .hand(Seat.S, "7H", "8H", "9H", "TH", "JH", "KH", "AH", "7D")
                 .hand(Seat.E, "QH", "8D", "9D", "TD", "JD", "QD", "KD", "AD").build();
         assertLegal(state, Seat.S, plain(Seat.S, "7H", "8H", "9H", "TH", "JH", "KH", "AH"));
-        assertRejected(state, play(Seat.S, "KH", BELOTE));
-        assertRejected(state, play(Seat.S, "KH", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KH", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KH", REBELOTE));
 
         state = assertAccepted(state, play(Seat.S, "KH")).state();
         assertLegal(state, Seat.E, plain(Seat.E, "QH")); // must trump, cannot overtrump the king
-        assertRejected(state, play(Seat.E, "QH", BELOTE));
-        assertRejected(state, play(Seat.E, "QH", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.E, "QH", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.E, "QH", REBELOTE));
     }
 
     @Test
@@ -106,10 +106,10 @@ class BeloteTest {
                 .hand(Seat.S, "KS", "8H", "9H", "JH", "QH", "KH", "AH").build(); // S won, leads
         assertLegal(state, Seat.S, plain(Seat.S, "KS", "8H", "9H", "JH", "QH", "KH", "AH"),
                 play(Seat.S, "QH", BELOTE), play(Seat.S, "KH", BELOTE));
-        assertRejected(state, play(Seat.S, "KS", BELOTE));
-        assertRejected(state, play(Seat.S, "KS", REBELOTE));
-        assertRejected(state, play(Seat.S, "JH", BELOTE));
-        assertRejected(state, play(Seat.S, "JH", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KS", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "KS", REBELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "JH", BELOTE));
+        assertIllegalDeclaration(state, play(Seat.S, "JH", REBELOTE));
         assertAccepted(state, play(Seat.S, "KS"));
     }
 
@@ -118,9 +118,9 @@ class BeloteTest {
         GameState state = playing().trick(Seat.W, "7S")
                 .hand(Seat.S, "8S", "7H", "8H", "9H", "TH", "QH", "KH", "AH").build(); // S must follow spades
         assertLegal(state, Seat.S, plain(Seat.S, "8S"));
-        assertRejected(state, play(Seat.S, "KH"));
-        assertRejected(state, play(Seat.S, "KH", BELOTE));
-        assertRejected(state, play(Seat.S, "QH", BELOTE));
+        assertIllegalCard(state, play(Seat.S, "KH"));
+        assertIllegalCard(state, play(Seat.S, "KH", BELOTE));
+        assertIllegalCard(state, play(Seat.S, "QH", BELOTE));
         assertAccepted(state, play(Seat.S, "8S"));
     }
 
@@ -287,9 +287,20 @@ class BeloteTest {
         return (Accepted) decision;
     }
 
-    private static void assertRejected(GameState state, Action action) {
+    /** The card itself is not legal, declaration or not. */
+    private static void assertIllegalCard(GameState state, Action action) {
+        assertRejected(state, action, RejectCode.ILLEGAL_CARD);
+    }
+
+    /** The card is legal without declaration, but this declaration is not offered with it (retro A8). */
+    private static void assertIllegalDeclaration(GameState state, PlayCard action) {
+        assertThat(Engine.legalActions(state, action.seat())).contains(new PlayCard(action.seat(), action.card()));
+        assertRejected(state, action, RejectCode.ILLEGAL_DECLARATION);
+    }
+
+    private static void assertRejected(GameState state, Action action, RejectCode code) {
         assertThat(Engine.decide(state, action, rngOf(state))).as("%s on %s", action, state)
-                .isEqualTo(new Rejected(RejectCode.ILLEGAL_CARD));
+                .isEqualTo(new Rejected(code));
         assertThat(Engine.legalActions(state, action.seat())).doesNotContain(action);
     }
 }

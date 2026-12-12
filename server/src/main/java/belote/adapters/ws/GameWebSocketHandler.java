@@ -17,12 +17,14 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import belote.adapters.ws.protocol.Messages;
 import belote.adapters.ws.protocol.Messages.Command;
 import belote.adapters.ws.protocol.Messages.CreateTable;
+import belote.adapters.ws.protocol.Messages.DoubleBid;
 import belote.adapters.ws.protocol.Messages.Hello;
 import belote.adapters.ws.protocol.Messages.Message;
 import belote.adapters.ws.protocol.Messages.OpenTable;
 import belote.adapters.ws.protocol.Messages.Ping;
 import belote.adapters.ws.protocol.Messages.PlaceBid;
 import belote.adapters.ws.protocol.Messages.PlayCard;
+import belote.adapters.ws.protocol.Messages.RedoubleBid;
 import belote.adapters.ws.protocol.Messages.Rejected;
 import belote.adapters.ws.protocol.Messages.SeatCommand;
 import belote.adapters.ws.protocol.Messages.SetReady;
@@ -40,6 +42,7 @@ import belote.app.table.TableView;
 import belote.app.table.TableViewSink;
 import belote.domain.Action;
 import belote.domain.Card;
+import belote.domain.Declaration;
 import belote.domain.Seat;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -141,7 +144,10 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
                 new Reply(connection)));
     }
 
-    /** Required fields present, card code valid. Anything else is {@code BAD_MESSAGE}, without its {@code cmdId}. */
+    /**
+     * Required fields present, card code valid. Anything else is {@code BAD_MESSAGE}, without its {@code cmdId}; an
+     * unknown {@code declaration} already fails parsing, hence {@code BAD_MESSAGE} too.
+     */
     private static boolean isWellFormed(Command command) {
         if (command.cmdId() == null || command.cmdId().isBlank()) {
             return false;
@@ -186,8 +192,11 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             case PlaceBid bid -> play(connection, bid, new Action.PlaceBid(TableViews.seat(bid.seat()), bid.value(),
                     TableViews.suit(bid.trump())));
             case Messages.Pass pass -> play(connection, pass, new Action.Pass(TableViews.seat(pass.seat())));
-            case PlayCard card -> play(connection, card,
-                    new Action.PlayCard(TableViews.seat(card.seat()), Card.parse(card.card())));
+            case DoubleBid d -> play(connection, d, new Action.Double(TableViews.seat(d.seat())));
+            case RedoubleBid r -> play(connection, r, new Action.Redouble(TableViews.seat(r.seat())));
+            case PlayCard card -> play(connection, card, new Action.PlayCard(TableViews.seat(card.seat()),
+                    Card.parse(card.card()), card.declaration() == null ? Declaration.NONE
+                            : Declaration.valueOf(card.declaration().name())));
         }
     }
 

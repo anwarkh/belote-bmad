@@ -36,6 +36,7 @@
       },
       "lastMove": { "seat": "W", "action": { "kind": "playCard", "card": "AD" }, "auto": false }
     },
+    "declarations": [],
     "score": { "ns": 0, "ew": 0 },
     "legalActions": [
       { "kind": "playCard", "card": "8D" },

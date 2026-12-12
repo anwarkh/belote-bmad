@@ -52,7 +52,7 @@ Les identifiants du protocole sont en anglais.
 | `set-ready.json` | client → serveur | `{ type: "setReady", cmdId, tableId, seat }` — Prêt ; la partie démarre quand les 4 sièges sont pris et prêts |
 | `place-bid.json` | client → serveur | `{ type: "placeBid", cmdId, tableId, seat, value, trump }` — `value` de 90 à 180, ou 250 pour le capot |
 | `pass.json` | client → serveur | `{ type: "pass", cmdId, tableId, seat }` |
-| `play-card.json` | client → serveur | `{ type: "playCard", cmdId, tableId, seat, card }` — sans annonce |
+| `play-card.json` | client → serveur | `{ type: "playCard", cmdId, tableId, seat, card, declaration? }` — ici sans annonce |
 | `table-view-watcher.json` | serveur → client | `tableView` d'une session sans siège : ni `seat` ni `game` |
 | `table-view-bidding.json` | serveur → client | `tableView` d'un siège pendant les enchères |
 | `table-view-playing.json` | serveur → client | `tableView` d'un siège pendant le jeu de la carte |
@@ -69,7 +69,7 @@ Les identifiants du protocole sont en anglais.
   au plus une table. La session assise à un siège reçoit la vue de ce siège sur chacune de ses connexions ; les autres
   reçoivent la vue sans siège. Après chaque changement, chaque connexion reçoit une vue complète de `version`
   supérieure ; le client ne remplace sa vue que si la `version` est strictement supérieure (AD-6).
-- **`game` :** `{ hand, phase, dealer, toAct, turnRemainingMs?, pause?, bids, doubler?, contract?, currentTrick?, recent, score, legalActions }`.
+- **`game` :** `{ hand, phase, dealer, toAct, turnRemainingMs?, pause?, bids, doubler?, contract?, currentTrick?, recent, declarations, score, legalActions }`.
   - `hand` : la main du siège seulement, en codes carte (`JH`). Aucune autre main, ni graine, ni état de l'aléa.
   - `phase` : `BIDDING | PLAYING | DEAL_OVER | GAME_OVER` ; `trump` : `S | H | D | C`.
   - `bids` : `[{ seat, value, trump }]` ; `contract` : `{ taker, value, trump, level: SIMPLE | DOUBLED | REDOUBLED }`.
@@ -80,9 +80,10 @@ Les identifiants du protocole sont en anglais.
     avec `turnRemainingMs`.
   - `recent` : `{ lastTrick?, lastMove?: { seat, action, auto }, belote?: { seat, declaration }, dealResult? }`.
   - `dealResult` : `{ contract, made, line, ns, ew }`, où `ns`/`ew` valent `{ cardPoints, rounded, belote, points }`.
-  - `legalActions` et `lastMove.action` : `{ kind: "bid", value, trump } | { kind: "pass" } | { kind: "playCard", card }`.
-    Chaque bouton du client est la traduction directe d'une action légale. Le contre, le surcontre et l'annonce de la
-    belote n'y figurent pas encore (entrée 4).
+  - `recent.belote` : la dernière belote ou rebelote de la donne seulement ; `declarations` les tient toutes (entrée 4).
+  - `legalActions` et `lastMove.action` : `{ kind: "bid", value, trump } | { kind: "pass" } | { kind: "double" } |
+    { kind: "redouble" } | { kind: "playCard", card, declaration? }`. Chaque bouton du client est la traduction
+    directe d'une action légale (entrée 4, ci-dessous).
 - **Codes de refus des tables :**
   - `UNKNOWN_TABLE` : aucune table ne porte ce `tableId` ;
   - `SEAT_TAKEN` : le siège est déjà pris ;
@@ -92,8 +93,9 @@ Les identifiants du protocole sont en anglais.
   - `NO_GAME` : action de jeu avant le début de la partie ;
   - `PAUSED` : action pendant une pause d'affichage après le 8ᵉ pli (entrée 3). Ce n'est pas une erreur du joueur :
     le client n'affiche aucun texte ;
-  - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`, `WRONG_PHASE` (action hors de sa phase, par
-    exemple une carte pendant les enchères), `GAME_OVER` (action une fois la partie terminée).
+  - codes du moteur : `NOT_YOUR_TURN`, `ILLEGAL_BID`, `ILLEGAL_CARD`, `ILLEGAL_DECLARATION` (entrée 4),
+    `WRONG_PHASE` (action hors de sa phase, par exemple une carte pendant les enchères), `GAME_OVER` (action une fois
+    la partie terminée).
 
 ## Chrono et jeu automatique (epic 3, entrée 2)
 
@@ -126,3 +128,28 @@ Les identifiants du protocole sont en anglais.
   changement. Une partie terminée, hors pause, refuse les actions avec `GAME_OVER`.
 - **Fin de partie :** c'est le moteur qui la décide (FR-16). Une égalité exacte à 1000 ou plus laisse la donne en
   `DEAL_OVER` : une donne de plus est jouée, comme toute autre.
+
+## Contre, surcontre et belote (epic 3, entrée 4)
+
+| Fixture | Sens | Forme |
+| --- | --- | --- |
+| `double.json` | client → serveur | `{ type: "double", cmdId, tableId, seat }` — contrer la dernière enchère |
+| `redouble.json` | client → serveur | `{ type: "redouble", cmdId, tableId, seat }` — surcontrer ; les enchères se ferment aussitôt |
+| `play-card-belote.json` | client → serveur | `playCard` avec `declaration: "BELOTE"` (ou `"REBELOTE"`) |
+| `rejected-illegal-declaration.json` | serveur → client | `rejected ILLEGAL_DECLARATION` |
+| `table-view-double-offered.json` | serveur → client | un défenseur après l'enchère adverse : `{ kind: "double" }` parmi ses actions légales |
+| `table-view-doubled.json` | serveur → client | après le contre : `doubler`, les deux sièges de l'équipe contrée dans `toAct`, chacun avec `pass` et `redouble` |
+| `table-view-belote.json` | serveur → client | après la belote : `lastMove` porte l'annonce, `declarations` la tient, la dame d'atout est offerte nue et avec `REBELOTE` |
+| `table-view-rebelote.json` | serveur → client | après la rebelote, vue d'un autre siège : `declarations` tient les deux, dans l'ordre |
+
+- **Toutes les actions sur le fil :** `double`, `redouble` et `playCard` avec `declaration` sont des commandes et des
+  actions légales comme les autres. Un roi ou une dame d'atout qui peut être annoncé figure deux fois dans
+  `legalActions` : nu, et avec son annonce. Le client montre la carte (jouée nue) et un bouton à part (annoncée).
+- **`declaration`** : `"BELOTE" | "REBELOTE"`, absent pour une carte jouée sans annonce. Une autre valeur reçoit
+  `rejected BAD_MESSAGE`, sans `cmdId`.
+- **`declarations`** : `[{ seat, declaration }]`, toutes les annonces de la donne, dans l'ordre ; toujours présent, `[]`
+  sans annonce, remis à `[]` à chaque nouvelle donne. Les annonces sont publiques (FR-11) : chaque siège les voit.
+- **`ILLEGAL_DECLARATION`** : une carte légale envoyée avec une annonce qui n'est pas offerte avec elle. Une carte
+  illégale reste `ILLEGAL_CARD`, annonce ou pas. Un contre ou un surcontre non offert est `ILLEGAL_BID`.
+- **Contre :** après le contre, les deux sièges de l'équipe contrée sont dans `toAct`, chacun avec son chrono ; chacun
+  peut passer ou surcontrer. Le jeu automatique ne contre, ne surcontre ni n'annonce jamais.

@@ -11,6 +11,11 @@ import java.util.Set;
  * What one seat may see (AD-6): its own hand and the public state, never another hand, the deal seed, the
  * {@link Rng} counter or a finished trick other than {@code recent.lastTrick}. {@code legalActions} is the only
  * source of legality for clients and robots (AD-2).
+ *
+ * @param declarations every belote and rebelote declared in the current deal, in order, by any seat: declarations
+ *                     are public (FR-11); empty before the first one and at the start of every deal. Unlike
+ *                     {@code recent.belote}, which only holds the last one, it shows whether the belote was declared
+ *                     once the rebelote is
  */
 public record PlayerView(
         Seat seat,
@@ -23,6 +28,7 @@ public record PlayerView(
         Optional<Contract> contract,
         Optional<Trick> currentTrick,
         Recent recent,
+        List<Recent.Declared> declarations,
         GameState.Score score,
         List<Action> legalActions) {
 
@@ -35,6 +41,7 @@ public record PlayerView(
         toAct = Collections.unmodifiableSet(seats);
         hand = List.copyOf(hand);
         bids = List.copyOf(bids);
+        declarations = List.copyOf(declarations);
         legalActions = List.copyOf(legalActions);
     }
 }

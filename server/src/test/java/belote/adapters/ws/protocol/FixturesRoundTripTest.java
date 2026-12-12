@@ -14,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import belote.adapters.ws.protocol.Messages.CreateTable;
+import belote.adapters.ws.protocol.Messages.DoubleBid;
 import belote.adapters.ws.protocol.Messages.Hello;
 import belote.adapters.ws.protocol.Messages.Message;
 import belote.adapters.ws.protocol.Messages.OpenTable;
@@ -21,6 +22,7 @@ import belote.adapters.ws.protocol.Messages.Pass;
 import belote.adapters.ws.protocol.Messages.Ping;
 import belote.adapters.ws.protocol.Messages.PlaceBid;
 import belote.adapters.ws.protocol.Messages.PlayCard;
+import belote.adapters.ws.protocol.Messages.RedoubleBid;
 import belote.adapters.ws.protocol.Messages.Rejected;
 import belote.adapters.ws.protocol.Messages.SetReady;
 import belote.adapters.ws.protocol.Messages.TableCreated;
@@ -51,6 +53,9 @@ class FixturesRoundTripTest {
             Map.entry("place-bid.json", PlaceBid.class),
             Map.entry("pass.json", Pass.class),
             Map.entry("play-card.json", PlayCard.class),
+            Map.entry("play-card-belote.json", PlayCard.class),
+            Map.entry("double.json", DoubleBid.class),
+            Map.entry("redouble.json", RedoubleBid.class),
             Map.entry("table-view-watcher.json", TableView.class),
             Map.entry("table-view-bidding.json", TableView.class),
             Map.entry("table-view-playing.json", TableView.class),
@@ -58,6 +63,10 @@ class FixturesRoundTripTest {
             Map.entry("table-view-pause-deal-score.json", TableView.class),
             Map.entry("table-view-game-over.json", TableView.class),
             Map.entry("table-view-auto-played.json", TableView.class),
+            Map.entry("table-view-double-offered.json", TableView.class),
+            Map.entry("table-view-doubled.json", TableView.class),
+            Map.entry("table-view-belote.json", TableView.class),
+            Map.entry("table-view-rebelote.json", TableView.class),
             Map.entry("rejected-unknown-table.json", Rejected.class),
             Map.entry("rejected-seat-taken.json", Rejected.class),
             Map.entry("rejected-already-seated.json", Rejected.class),
@@ -67,6 +76,7 @@ class FixturesRoundTripTest {
             Map.entry("rejected-not-your-turn.json", Rejected.class),
             Map.entry("rejected-illegal-bid.json", Rejected.class),
             Map.entry("rejected-illegal-card.json", Rejected.class),
+            Map.entry("rejected-illegal-declaration.json", Rejected.class),
             Map.entry("rejected-wrong-phase.json", Rejected.class),
             Map.entry("rejected-paused.json", Rejected.class),
             Map.entry("rejected-game-over.json", Rejected.class));
@@ -175,5 +185,26 @@ class FixturesRoundTripTest {
     void oneFixtureShowsAnAutoPlayedMove() throws IOException {
         JsonNode view = MAPPER.readTree(Files.readString(fixturesDir().resolve("table-view-auto-played.json")));
         assertThat(view.get("game").get("recent").get("lastMove").get("auto").asBoolean()).isTrue();
+    }
+
+    /** Retro A12: every seat's game carries {@code declarations}, {@code []} when none; declarations are public. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("fixtures")
+    void everyGameCarriesTheDeclarationsOfTheDeal(Path fixture) throws IOException {
+        JsonNode view = MAPPER.readTree(Files.readString(fixture));
+        if (!view.has("game")) {
+            return;
+        }
+        assertThat(view.get("game").get("declarations").isArray()).isTrue();
+    }
+
+    @Test
+    void aCardPlayedWithoutDeclarationCarriesNone() throws IOException {
+        PlayCard plain = (PlayCard) MAPPER.readValue(Files.readString(fixturesDir().resolve("play-card.json")),
+                Message.class);
+        assertThat(plain.declaration()).isNull();
+        PlayCard belote = (PlayCard) MAPPER.readValue(
+                Files.readString(fixturesDir().resolve("play-card-belote.json")), Message.class);
+        assertThat(belote.declaration()).isEqualTo(TableViews.DeclarationKind.BELOTE);
     }
 }

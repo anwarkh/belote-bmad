@@ -29,9 +29,8 @@ import belote.domain.Trick;
  * The JSON shape of a {@code tableView} and its mapping from the application's {@link belote.app.table.TableView}.
  * Absent values are omitted ({@code null} here), never sent as {@code Optional}. Cards are codes such as {@code JH}.
  *
- * <p>This entry has no double, redouble nor belote declaration on the wire: {@link Action.Double},
- * {@link Action.Redouble} and declaring {@link Action.PlayCard}s are left out of {@code legalActions}, and a
- * {@code playCard} command maps back to the card played without declaration.
+ * <p>Every player action goes on the wire (epic 3, entry 4): a trump king or queen that may be declared is offered
+ * twice in {@code legalActions}, plain and with its declaration.
  */
 public final class TableViews {
 
@@ -62,12 +61,14 @@ public final class TableViews {
     /**
      * One seat's game. {@code turnRemainingMs} holds the remaining turn time of each seat in {@code toAct}, keyed by
      * seat, in milliseconds as of when the view was sent (AD-5); it is absent when {@code toAct} is empty.
-     * {@code pause} names the display pause on after the eighth trick, absent otherwise.
+     * {@code pause} names the display pause on after the eighth trick, absent otherwise. {@code declarations} holds
+     * every belote and rebelote of the deal, in order, always present ({@code []} when none).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Game(List<String> hand, Phase phase, Seat dealer, List<Seat> toAct,
             Map<Seat, Long> turnRemainingMs, PauseKind pause, List<BidInfo> bids, Seat doubler, ContractInfo contract,
-            TrickInfo currentTrick, RecentInfo recent, Score score, List<LegalAction> legalActions) {
+            TrickInfo currentTrick, RecentInfo recent, List<Declared> declarations, Score score,
+            List<LegalAction> legalActions) {
     }
 
     public record BidInfo(Seat seat, int value, Suit trump) {
@@ -106,9 +107,11 @@ public final class TableViews {
     @JsonSubTypes({
             @JsonSubTypes.Type(BidAction.class),
             @JsonSubTypes.Type(PassAction.class),
+            @JsonSubTypes.Type(DoubleAction.class),
+            @JsonSubTypes.Type(RedoubleAction.class),
             @JsonSubTypes.Type(PlayCardAction.class)
     })
-    public sealed interface LegalAction permits BidAction, PassAction, PlayCardAction {
+    public sealed interface LegalAction permits BidAction, PassAction, DoubleAction, RedoubleAction, PlayCardAction {
     }
 
     @JsonTypeName("bid")
@@ -119,8 +122,18 @@ public final class TableViews {
     public record PassAction() implements LegalAction {
     }
 
+    @JsonTypeName("double")
+    public record DoubleAction() implements LegalAction {
+    }
+
+    @JsonTypeName("redouble")
+    public record RedoubleAction() implements LegalAction {
+    }
+
+    /** A card played, with its {@code declaration} if any; absent when played without one. */
     @JsonTypeName("playCard")
-    public record PlayCardAction(String card) implements LegalAction {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PlayCardAction(String card, DeclarationKind declaration) implements LegalAction {
     }
 
     // --- domain -> protocol ------------------------------------------------------------------------------
@@ -161,22 +174,20 @@ public final class TableViews {
                 view.contract().map(TableViews::contract).orElse(null),
                 view.currentTrick().map(TableViews::trick).orElse(null),
                 recent(view.recent()),
+                view.declarations().stream().map(TableViews::declared).toList(),
                 score(view.score()),
                 legal);
     }
 
-    /**
-     * The wire form of a player action, empty for the actions this entry keeps off the wire: double, redouble and
-     * a card played with a declaration (the same card without one is also legal, and is the one offered).
-     */
+    /** The wire form of a player action; empty only for the engine's {@link Action.AutoPlay}, never offered. */
     static Optional<LegalAction> action(Action action) {
         return switch (action) {
             case Action.PlaceBid bid -> Optional.of(new BidAction(bid.value(), suit(bid.trump())));
             case Action.Pass ignored -> Optional.of(new PassAction());
-            case Action.PlayCard play -> play.declaration() == Declaration.NONE
-                    ? Optional.of(new PlayCardAction(play.card().code())) : Optional.empty();
-            case Action.Double ignored -> Optional.empty();
-            case Action.Redouble ignored -> Optional.empty();
+            case Action.Double ignored -> Optional.of(new DoubleAction());
+            case Action.Redouble ignored -> Optional.of(new RedoubleAction());
+            case Action.PlayCard play -> Optional.of(new PlayCardAction(play.card().code(),
+                    play.declaration() == Declaration.NONE ? null : DeclarationKind.valueOf(play.declaration().name())));
             case Action.AutoPlay ignored -> Optional.empty();
         };
     }
@@ -185,16 +196,17 @@ public final class TableViews {
         return new RecentInfo(
                 recent.lastTrick().map(TableViews::trick).orElse(null),
                 recent.lastMove().flatMap(TableViews::move).orElse(null),
-                recent.belote().map(d -> new Declared(seat(d.seat()), DeclarationKind.valueOf(d.declaration().name())))
-                        .orElse(null),
+                recent.belote().map(TableViews::declared).orElse(null),
                 recent.dealResult().map(TableViews::dealResult).orElse(null));
     }
 
-    /** A move is shown with its card even when declared: the declaration itself is entry 4's. */
+    /** A move carries its action as offered, a declared card with its declaration. */
     private static Optional<Move> move(Recent.Move move) {
-        Action action = move.action() instanceof Action.PlayCard play && play.declaration() != Declaration.NONE
-                ? new Action.PlayCard(play.seat(), play.card()) : move.action();
-        return action(action).map(a -> new Move(seat(move.seat()), a, move.auto()));
+        return action(move.action()).map(a -> new Move(seat(move.seat()), a, move.auto()));
+    }
+
+    private static Declared declared(Recent.Declared declared) {
+        return new Declared(seat(declared.seat()), DeclarationKind.valueOf(declared.declaration().name()));
     }
 
     private static DealResultInfo dealResult(DealResult result) {

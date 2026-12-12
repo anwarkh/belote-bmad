@@ -21,6 +21,9 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'place-bid.json': 'placeBid',
   'pass.json': 'pass',
   'play-card.json': 'playCard',
+  'play-card-belote.json': 'playCard',
+  'double.json': 'double',
+  'redouble.json': 'redouble',
   'table-view-watcher.json': 'tableView',
   'table-view-bidding.json': 'tableView',
   'table-view-playing.json': 'tableView',
@@ -28,6 +31,10 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'table-view-pause-deal-score.json': 'tableView',
   'table-view-game-over.json': 'tableView',
   'table-view-auto-played.json': 'tableView',
+  'table-view-double-offered.json': 'tableView',
+  'table-view-doubled.json': 'tableView',
+  'table-view-belote.json': 'tableView',
+  'table-view-rebelote.json': 'tableView',
   'rejected-unknown-table.json': 'rejected',
   'rejected-seat-taken.json': 'rejected',
   'rejected-already-seated.json': 'rejected',
@@ -37,6 +44,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'rejected-not-your-turn.json': 'rejected',
   'rejected-illegal-bid.json': 'rejected',
   'rejected-illegal-card.json': 'rejected',
+  'rejected-illegal-declaration.json': 'rejected',
   'rejected-wrong-phase.json': 'rejected',
   'rejected-paused.json': 'rejected',
   'rejected-game-over.json': 'rejected',
@@ -93,6 +101,7 @@ describe('table rejection codes', () => {
     ['rejected-not-your-turn.json', 'NOT_YOUR_TURN'],
     ['rejected-illegal-bid.json', 'ILLEGAL_BID'],
     ['rejected-illegal-card.json', 'ILLEGAL_CARD'],
+    ['rejected-illegal-declaration.json', 'ILLEGAL_DECLARATION'],
     ['rejected-wrong-phase.json', 'WRONG_PHASE'],
     ['rejected-paused.json', 'PAUSED'],
     ['rejected-game-over.json', 'GAME_OVER'],
@@ -167,6 +176,50 @@ describe('display pauses (AD-5, entry 3)', () => {
     for (const pause of ['TRICK', 'score', 1, null]) {
       expect(parseServerMessage(JSON.stringify({ ...trick, game: { ...trick.game, pause } }))).toBeNull();
     }
+  });
+});
+
+describe('double, redouble and declarations (entry 4)', () => {
+  const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), 'utf8');
+  const gameOf = (name: string) => {
+    const view = parseServerMessage(read(name));
+    if (view?.type !== 'tableView' || view.game === undefined) throw new Error('not a seat view');
+    return view.game;
+  };
+
+  it('offers the double, then pass and redouble to the doubled seats', () => {
+    expect(gameOf('table-view-double-offered.json').legalActions).toContainEqual({ kind: 'double' });
+    const doubled = gameOf('table-view-doubled.json');
+    expect(doubled.doubler).toBe('W');
+    expect(doubled.legalActions).toEqual([{ kind: 'pass' }, { kind: 'redouble' }]);
+    expect(doubled.recent.lastMove?.action).toEqual({ kind: 'double' });
+  });
+
+  it('offers a declaring card beside the plain one, and keeps every declaration of the deal', () => {
+    const belote = gameOf('table-view-belote.json');
+    expect(belote.legalActions).toContainEqual({ kind: 'playCard', card: 'QH' });
+    expect(belote.legalActions).toContainEqual({ kind: 'playCard', card: 'QH', declaration: 'REBELOTE' });
+    expect(belote.recent.lastMove?.action).toEqual({ kind: 'playCard', card: 'KH', declaration: 'BELOTE' });
+    expect(gameOf('table-view-rebelote.json').declarations).toEqual([
+      { seat: 'S', declaration: 'BELOTE' },
+      { seat: 'S', declaration: 'REBELOTE' },
+    ]);
+    expect(gameOf('table-view-playing.json').declarations).toEqual([]);
+  });
+
+  it('parses a play-card command with and without its declaration', () => {
+    expect(parseMessage(read('play-card.json'))).not.toHaveProperty('declaration');
+    expect(parseMessage(read('play-card-belote.json'))).toMatchObject({ card: 'KH', declaration: 'BELOTE' });
+    const belote = JSON.parse(read('play-card-belote.json'));
+    expect(parseMessage(JSON.stringify({ ...belote, declaration: 'FOO' }))).toBeNull();
+  });
+
+  it('rejects a view without declarations or with an unknown one', () => {
+    const playing = JSON.parse(read('table-view-playing.json'));
+    const withDeclarations = (declarations: unknown) =>
+      JSON.stringify({ ...playing, game: { ...playing.game, declarations } });
+    expect(parseServerMessage(withDeclarations(undefined))).toBeNull();
+    expect(parseServerMessage(withDeclarations([{ seat: 'S', declaration: 'NONE' }]))).toBeNull();
   });
 });
 
