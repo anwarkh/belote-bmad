@@ -48,9 +48,14 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'rejected-wrong-phase.json': 'rejected',
   'rejected-paused.json': 'rejected',
   'rejected-game-over.json': 'rejected',
+  'change-seat.json': 'changeSeat',
+  'leave-table.json': 'leaveTable',
+  'table-exit-left.json': 'tableExit',
+  'table-exit-closed.json': 'tableExit',
+  'rejected-table-full.json': 'rejected',
 };
 
-const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView'];
+const SERVER_TYPES: readonly Message['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView', 'tableExit'];
 
 const fixtures = readdirSync(FIXTURES_DIR)
   .filter((name) => name.endsWith('.json'))
@@ -105,6 +110,7 @@ describe('table rejection codes', () => {
     ['rejected-wrong-phase.json', 'WRONG_PHASE'],
     ['rejected-paused.json', 'PAUSED'],
     ['rejected-game-over.json', 'GAME_OVER'],
+    ['rejected-table-full.json', 'TABLE_FULL'],
   ])('%s carries %s with its cmdId', (name, code) => {
     const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
     expect(parseServerMessage(raw)).toEqual({ type: 'rejected', cmdId: JSON.parse(raw).cmdId, code });
@@ -220,6 +226,26 @@ describe('double, redouble and declarations (entry 4)', () => {
       JSON.stringify({ ...playing, game: { ...playing.game, declarations } });
     expect(parseServerMessage(withDeclarations(undefined))).toBeNull();
     expect(parseServerMessage(withDeclarations([{ seat: 'S', declaration: 'NONE' }]))).toBeNull();
+  });
+});
+
+describe('seats before the game (entry 6)', () => {
+  const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), 'utf8');
+
+  it('parses a seat change and a leave', () => {
+    expect(parseMessage(read('change-seat.json'))).toMatchObject({ type: 'changeSeat', seat: 'N', to: 'E' });
+    expect(parseMessage(read('leave-table.json'))).toMatchObject({ type: 'leaveTable', seat: 'E' });
+    const change = JSON.parse(read('change-seat.json'));
+    expect(parseMessage(JSON.stringify({ ...change, to: undefined }))).toBeNull();
+    expect(parseMessage(JSON.stringify({ ...change, to: 'X' }))).toBeNull();
+  });
+
+  it('names the reason of a table exit, and rejects an unknown one', () => {
+    expect(parseServerMessage(read('table-exit-left.json'))).toMatchObject({ type: 'tableExit', reason: 'LEFT' });
+    expect(parseServerMessage(read('table-exit-closed.json'))).toMatchObject({ type: 'tableExit', reason: 'CLOSED' });
+    const exit = JSON.parse(read('table-exit-left.json'));
+    expect(parseServerMessage(JSON.stringify({ ...exit, reason: 'KICKED' }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify({ ...exit, tableId: undefined }))).toBeNull();
   });
 });
 

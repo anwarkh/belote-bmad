@@ -166,6 +166,22 @@ input {
   color: #444;
 }
 
+/* Prêt and « Quitter la table » on one's own seat: they wrap below the name at 360 px rather than overflow. */
+.seat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin-left: auto;
+}
+
+.notice {
+  margin: 0;
+  padding: 0.5rem;
+  border-left: 4px solid var(--accent);
+  background: #fff7d6;
+  font-weight: 600;
+}
+
 /* --- game ------------------------------------------------------------------------------------------- */
 
 .game {

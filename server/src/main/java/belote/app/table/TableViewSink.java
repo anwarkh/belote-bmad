@@ -11,4 +11,10 @@ public interface TableViewSink {
 
     /** A command sent through this connection is refused with a protocol {@code code}; nothing changed. */
     void rejected(String cmdId, String code);
+
+    /**
+     * This connection is no longer at table {@code tableId} and no longer follows it: {@code reason} is
+     * {@code LEFT} (its session left the table) or {@code CLOSED} (the table closed).
+     */
+    void exit(String tableId, String reason);
 }

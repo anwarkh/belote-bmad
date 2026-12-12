@@ -25,6 +25,7 @@ const TABLE_CREATED = fixture('table-created.json');
 const SEAT_TAKEN = fixture('rejected-seat-taken.json');
 const WATCHER_VIEW = fixture('table-view-watcher.json');
 const BIDDING_VIEW = fixture('table-view-bidding.json');
+const TABLE_EXIT_CLOSED = fixture('table-exit-closed.json');
 
 class FakeSocket implements SocketLike {
   sent: unknown[] = [];
@@ -374,7 +375,7 @@ describe('table commands', () => {
     expect(connection.send({ type: 'createTable' })).toBeNull();
   });
 
-  it('tableCreated and command refusals go to the subscribers', () => {
+  it('tableCreated, command refusals and table exits go to the subscribers', () => {
     const events: ConnectionEvent[] = [];
     const unsubscribe = connection.subscribe((event) => events.push(event));
     connection.start('Camille');
@@ -382,10 +383,11 @@ describe('table commands', () => {
 
     socket.receive(TABLE_CREATED);
     socket.receive(SEAT_TAKEN);
+    socket.receive(TABLE_EXIT_CLOSED);
     unsubscribe();
     socket.receive(TABLE_CREATED);
 
-    expect(events).toEqual([JSON.parse(TABLE_CREATED), JSON.parse(SEAT_TAKEN)]);
+    expect(events).toEqual([JSON.parse(TABLE_CREATED), JSON.parse(SEAT_TAKEN), JSON.parse(TABLE_EXIT_CLOSED)]);
     expect(status()).toBe('connected');
   });
 

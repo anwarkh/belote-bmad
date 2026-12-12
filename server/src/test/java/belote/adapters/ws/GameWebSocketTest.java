@@ -286,10 +286,15 @@ class GameWebSocketTest {
             player.send(command("open-table.json", tableId, null));
             JsonNode view = player.next();
             assertThat(view.get("type").asString()).isEqualTo("tableView");
-            assertThat(view.has("seat")).isFalse();
+            // The creator is seated at N from birth (entry 6); the others watch.
+            if (player == creator) {
+                assertThat(view.get("seat").asString()).isEqualTo("N");
+            } else {
+                assertThat(view.has("seat")).isFalse();
+            }
             assertThat(view.has("game")).isFalse();
         }
-        for (int i = 0; i < 4; i++) {
+        for (int i = 1; i < 4; i++) {
             players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
             List<JsonNode> views = nextViews(players);
             assertThat(views.get(i).get("seat").asString()).isEqualTo(seats.get(i));
@@ -402,6 +407,96 @@ class GameWebSocketTest {
     }
 
     @Test
+    void playersChangeSeatAndLeaveAndTheLastOneClosesTheTable() throws Exception {
+        List<Client> players = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Client player = connect();
+            player.send(hello("hello.json", uniquePseudo()));
+            assertThat(player.next().get("type").asString()).isEqualTo("welcome");
+            players.add(player);
+        }
+        Client creator = players.get(0);
+        Client mover = players.get(1);
+        Client watcher = players.get(2);
+        creator.send(command("create-table.json", null, null));
+        String tableId = creator.next().get("tableId").asString();
+        for (Client player : players) {
+            player.send(command("open-table.json", tableId, null));
+            player.next();
+        }
+        mover.send(command("take-seat.json", tableId, "S"));
+        nextViews(players);
+        mover.send(command("set-ready.json", tableId, "S"));
+        nextViews(players);
+
+        // A seated creator cannot create another table.
+        creator.send(command("create-table.json", null, null));
+        assertThat(creator.next()).isEqualTo(rejected("rejected-already-seated.json", "c-1"));
+
+        ObjectNode change = (ObjectNode) MAPPER.readTree(command("change-seat.json", tableId, "S"));
+        change.put("to", "E");
+        mover.send(MAPPER.writeValueAsString(change));
+        List<JsonNode> views = nextViews(players);
+        assertThat(views.get(1).get("seat").asString()).isEqualTo("E");
+        JsonNode east = views.get(2).get("seats").get(1);
+        assertThat(east.get("ready").asBoolean()).as("a move clears Prêt").isFalse();
+        assertThat(views.get(2).get("seats").get(2).has("pseudo")).isFalse();
+        mover.send(MAPPER.writeValueAsString(change.put("cmdId", "c-9").put("seat", "E").put("to", "N")));
+        assertThat(mover.next()).isEqualTo(rejected("rejected-seat-taken.json", "c-9"));
+
+        mover.send(command("leave-table.json", tableId, "E"));
+        assertThat(mover.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-left.json")))
+                .put("tableId", tableId));
+        assertThat(nextViews(List.of(creator, watcher)).getFirst().get("seats").get(1).has("pseudo")).isFalse();
+
+        creator.send(command("leave-table.json", tableId, "N"));
+        assertThat(creator.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-left.json")))
+                .put("tableId", tableId));
+        assertThat(watcher.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-closed.json")))
+                .put("tableId", tableId));
+
+        // Reopening the link is refused: by the registry once the lobby removed the table, by the closed table before.
+        watcher.send(command("open-table.json", tableId, null));
+        assertThat(watcher.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-2"));
+        // The leavers are free again.
+        mover.send(command("create-table.json", null, null));
+        assertThat(mover.next().get("type").asString()).isEqualTo("tableCreated");
+    }
+
+    @Test
+    void aFifthSessionOpeningAFullTableIsRefused() throws Exception {
+        List<Client> players = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Client player = connect();
+            player.send(hello("hello.json", uniquePseudo()));
+            player.next();
+            players.add(player);
+        }
+        players.getFirst().send(command("create-table.json", null, null));
+        String tableId = players.getFirst().next().get("tableId").asString();
+        List<String> seats = List.of("N", "E", "S", "W");
+        // The creator, seated at N, does not open the table yet: it gets no view until it does.
+        for (int i = 1; i < 4; i++) {
+            players.get(i).send(command("open-table.json", tableId, null));
+            players.get(i).next();
+            players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
+            assertThat(players.get(i).next().get("seat").asString()).isEqualTo(seats.get(i));
+        }
+
+        players.get(4).send(command("open-table.json", tableId, null));
+        assertThat(players.get(4).next()).isEqualTo(rejected("rejected-table-full.json", "c-2"));
+        players.getFirst().send(command("open-table.json", tableId, null));
+        assertThat(players.getFirst().next().get("seat").asString()).as("one's own full table").isEqualTo("N");
+
+        // Once W leaves, the refused connection sits there: its takeSeat watches the table again and gets its views.
+        players.get(3).send(command("leave-table.json", tableId, "W"));
+        assertThat(players.get(3).next().get("type").asString()).isEqualTo("tableExit");
+        players.get(4).send(command("take-seat.json", tableId, "W"));
+        assertThat(players.get(4).next().has("seat")).as("the watcher view of its new watch").isFalse();
+        assertThat(players.get(4).next().get("seat").asString()).isEqualTo("W");
+    }
+
+    @Test
     void tableCommandsNeedAWelcomeAndAKnownTable() throws Exception {
         Client client = connect();
         client.send(command("open-table.json", "nope", null));
@@ -423,6 +518,12 @@ class GameWebSocketTest {
         assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-8"));
         client.send(command("redouble.json", "nope", null));
         assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-9"));
+        client.send(command("leave-table.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-5"));
+        client.send(command("change-seat.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-4"));
+        client.send(command("change-seat.json", "nope", null).replace(",\"to\":\"E\"", ""));
+        assertThat(client.next()).as("changeSeat without to").isEqualTo(MAPPER.readTree(fixture("rejected.json")));
     }
 
     /**

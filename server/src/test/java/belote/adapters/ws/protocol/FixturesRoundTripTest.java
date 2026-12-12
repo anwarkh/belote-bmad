@@ -13,9 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import belote.adapters.ws.protocol.Messages.ChangeSeat;
 import belote.adapters.ws.protocol.Messages.CreateTable;
 import belote.adapters.ws.protocol.Messages.DoubleBid;
 import belote.adapters.ws.protocol.Messages.Hello;
+import belote.adapters.ws.protocol.Messages.LeaveTable;
 import belote.adapters.ws.protocol.Messages.Message;
 import belote.adapters.ws.protocol.Messages.OpenTable;
 import belote.adapters.ws.protocol.Messages.Pass;
@@ -26,6 +28,7 @@ import belote.adapters.ws.protocol.Messages.RedoubleBid;
 import belote.adapters.ws.protocol.Messages.Rejected;
 import belote.adapters.ws.protocol.Messages.SetReady;
 import belote.adapters.ws.protocol.Messages.TableCreated;
+import belote.adapters.ws.protocol.Messages.TableExit;
 import belote.adapters.ws.protocol.Messages.TableView;
 import belote.adapters.ws.protocol.Messages.TakeSeat;
 import belote.adapters.ws.protocol.Messages.Welcome;
@@ -79,7 +82,12 @@ class FixturesRoundTripTest {
             Map.entry("rejected-illegal-declaration.json", Rejected.class),
             Map.entry("rejected-wrong-phase.json", Rejected.class),
             Map.entry("rejected-paused.json", Rejected.class),
-            Map.entry("rejected-game-over.json", Rejected.class));
+            Map.entry("rejected-game-over.json", Rejected.class),
+            Map.entry("change-seat.json", ChangeSeat.class),
+            Map.entry("leave-table.json", LeaveTable.class),
+            Map.entry("table-exit-left.json", TableExit.class),
+            Map.entry("table-exit-closed.json", TableExit.class),
+            Map.entry("rejected-table-full.json", Rejected.class));
 
     /** Field names that would leak hidden information (AD-6): other hands, the seed, the Rng state. */
     private static final List<String> HIDDEN_FIELDS = List.of("hands", "seed", "dealSeed", "rngCounter", "tricks");
@@ -206,5 +214,15 @@ class FixturesRoundTripTest {
         PlayCard belote = (PlayCard) MAPPER.readValue(
                 Files.readString(fixturesDir().resolve("play-card-belote.json")), Message.class);
         assertThat(belote.declaration()).isEqualTo(TableViews.DeclarationKind.BELOTE);
+    }
+
+    @Test
+    void aTableExitNamesItsReason() throws IOException {
+        for (Map.Entry<String, Messages.ExitReason> entry : Map.of("table-exit-left.json", Messages.ExitReason.LEFT,
+                "table-exit-closed.json", Messages.ExitReason.CLOSED).entrySet()) {
+            TableExit exit = (TableExit) MAPPER.readValue(Files.readString(fixturesDir().resolve(entry.getKey())),
+                    Message.class);
+            assertThat(exit.reason()).isEqualTo(entry.getValue());
+        }
     }
 }

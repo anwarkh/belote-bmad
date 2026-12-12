@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { connection } from '../connection';
-import { REJECTION_TEXT, SEAT_NAMES } from '../labels';
+import { EXIT_TEXT, REJECTION_TEXT, SEAT_NAMES, SENDS_HOME } from '../labels';
 import { navigate } from '../router';
 import { store, useStore } from '../store';
 import type { CommandInput, RejectionCode, TableView } from '../protocol';
@@ -8,7 +8,8 @@ import { GameScreen } from './GameScreen';
 
 /**
  * A table, opened by its link (`/t/{tableId}`): `openTable` on each (re)connection, then the seats and Prêt until the
- * game starts, then the game screen of this session's seat.
+ * game starts, then the game screen of this session's seat. Before the game a seated player may move to a free seat or
+ * leave. A `tableExit`, or a link refused as full or unknown, sends the player home with a notice (entry 6).
  */
 export function TableScreen({ tableId }: { tableId: string }) {
   const connected = useStore((state) => state.connectionStatus === 'connected');
@@ -25,10 +26,15 @@ export function TableScreen({ tableId }: { tableId: string }) {
   useEffect(
     () =>
       connection.subscribe((event) => {
-        // PAUSED is no player error: the table is showing the end of a deal, so no text.
-        if (event.type === 'rejected' && event.code !== 'PAUSED') setRefusal(event.code);
+        if (event.type === 'tableExit') {
+          if (event.tableId === tableId) goHome(EXIT_TEXT[event.reason]);
+        } else if (event.type === 'rejected') {
+          if (SENDS_HOME.includes(event.code)) goHome(REJECTION_TEXT[event.code]);
+          // PAUSED is no player error: the table is showing the end of a deal, so no text.
+          else if (event.code !== 'PAUSED') setRefusal(event.code);
+        }
       }),
-    [],
+    [tableId],
   );
 
   const seatView = Object.values(tableViews).find((view) => view?.tableId === tableId);
@@ -42,16 +48,7 @@ export function TableScreen({ tableId }: { tableId: string }) {
   if (view === undefined) {
     return (
       <section className="panel">
-        {refusal === 'UNKNOWN_TABLE' ? (
-          <>
-            {error}
-            <button type="button" onClick={() => navigate('/')}>
-              Retour à l'accueil
-            </button>
-          </>
-        ) : (
-          <p>Ouverture de la table…</p>
-        )}
+        <p>Ouverture de la table…</p>
       </section>
     );
   }
@@ -81,10 +78,22 @@ export function TableScreen({ tableId }: { tableId: string }) {
                 S'asseoir
               </button>
             )}
-            {seat === mySeat && !ready && (
-              <button type="button" className="primary" onClick={() => act({ type: 'setReady', tableId, seat })}>
-                Prêt
+            {pseudo === undefined && mySeat !== undefined && (
+              <button type="button" onClick={() => act({ type: 'changeSeat', tableId, seat: mySeat, to: seat })}>
+                S'asseoir ici
               </button>
+            )}
+            {seat === mySeat && (
+              <span className="seat-actions">
+                {!ready && (
+                  <button type="button" className="primary" onClick={() => act({ type: 'setReady', tableId, seat })}>
+                    Prêt
+                  </button>
+                )}
+                <button type="button" onClick={() => act({ type: 'leaveTable', tableId, seat })}>
+                  Quitter la table
+                </button>
+              </span>
             )}
           </li>
         ))}
@@ -92,11 +101,18 @@ export function TableScreen({ tableId }: { tableId: string }) {
       <p className="hint">
         {mySeat === undefined
           ? 'Choisissez un siège libre.'
-          : 'La partie commence quand les quatre joueurs sont assis et prêts.'}
+          : 'La partie commence quand les quatre joueurs sont assis et prêts. ' +
+            'Avant, vous pouvez changer de siège ou quitter la table.'}
       </p>
       {error}
     </section>
   );
+}
+
+/** Back to the home screen, which shows `notice` once. */
+function goHome(notice: string) {
+  store.setNotice(notice);
+  navigate('/');
 }
 
 /** The table link, to send to the other players. */

@@ -39,4 +39,11 @@ public final class TableDirectory {
         next.put(table.tableId(), table);
         return new TableDirectory(next);
     }
+
+    /** A new directory without the table {@code tableId}, if it held one. */
+    public TableDirectory without(String tableId) {
+        Map<String, TableActor> next = new HashMap<>(tables);
+        next.remove(tableId);
+        return new TableDirectory(next);
+    }
 }

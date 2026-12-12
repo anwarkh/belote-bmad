@@ -11,6 +11,7 @@ describe('store', () => {
       tableViews: {},
       watcherView: null,
       connectionStatus: 'connecting',
+      notice: null,
     });
   });
 
@@ -47,11 +48,33 @@ describe('store', () => {
   it('keeps one version per seat', () => {
     const store = createStore();
     store.applyTableView('S', view(7));
+    store.applyTableView('N', view(7));
 
-    expect(store.applyTableView('N', view(1))).toBe(true);
     expect(store.applyTableView('S', view(7))).toBe(false);
     expect(store.applyTableView('S', view(8))).toBe(true);
-    expect(store.getSnapshot().tableViews).toEqual({ N: view(1), S: view(8) });
+    expect(store.applyTableView('N', view(8))).toBe(true);
+    expect(store.getSnapshot().tableViews).toEqual({ N: view(8), S: view(8) });
+  });
+
+  it('a seat view drops the held views of an older version: the seat left behind by a seat change', () => {
+    const store = createStore();
+    store.applyTableView('N', view(3));
+
+    expect(store.applyTableView('E', view(4))).toBe(true);
+    expect(store.getSnapshot().tableViews).toEqual({ E: view(4) });
+  });
+
+  it('sets the home notice once and clears it', () => {
+    const store = createStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.setNotice('Cette table est complète.');
+    store.setNotice('Cette table est complète.');
+    expect(store.getSnapshot().notice).toBe('Cette table est complète.');
+    store.setNotice(null);
+    expect(store.getSnapshot().notice).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
   it('the watcher slot follows the same version rule', () => {

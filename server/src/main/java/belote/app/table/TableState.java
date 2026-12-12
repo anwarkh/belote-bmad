@@ -50,6 +50,16 @@ public record TableState(Optional<GameState> game, List<SeatState> seats, Option
         return bound;
     }
 
+    /** Whether no seat is bound: the table closes once its last seated player leaves. */
+    public boolean noneSeated() {
+        return seats.stream().allMatch(SeatState::isEmpty);
+    }
+
+    /** Whether the four seats are bound, none of them to {@code token}. */
+    public boolean fullWithout(String token) {
+        return seats.stream().noneMatch(SeatState::isEmpty) && seatsOf(token).isEmpty();
+    }
+
     public boolean allSeatedAndReady() {
         return seats.stream().allMatch(seat -> !seat.isEmpty() && seat.ready());
     }

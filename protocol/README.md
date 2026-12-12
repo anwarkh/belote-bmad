@@ -45,7 +45,7 @@ Les identifiants du protocole sont en anglais.
 
 | Fixture | Sens | Forme |
 | --- | --- | --- |
-| `create-table.json` | client → serveur | `{ type: "createTable", cmdId }` |
+| `create-table.json` | client → serveur | `{ type: "createTable", cmdId }` — le créateur est assis en N (entrée 6) |
 | `table-created.json` | serveur → client | `{ type: "tableCreated", cmdId, tableId }` — le client va sur `/t/{tableId}` |
 | `open-table.json` | client → serveur | `{ type: "openTable", cmdId, tableId }` — la connexion suit la table et reçoit sa `tableView` |
 | `take-seat.json` | client → serveur | `{ type: "takeSeat", cmdId, tableId, seat }` |
@@ -85,11 +85,12 @@ Les identifiants du protocole sont en anglais.
     { kind: "redouble" } | { kind: "playCard", card, declaration? }`. Chaque bouton du client est la traduction
     directe d'une action légale (entrée 4, ci-dessous).
 - **Codes de refus des tables :**
-  - `UNKNOWN_TABLE` : aucune table ne porte ce `tableId` ;
+  - `UNKNOWN_TABLE` : aucune table ne porte ce `tableId`, ou elle vient de fermer (entrée 6) ;
+  - `TABLE_FULL` : `openTable` d'une table dont les quatre sièges sont tenus par d'autres sessions (entrée 6) ;
   - `SEAT_TAKEN` : le siège est déjà pris ;
   - `ALREADY_SEATED` : la session est déjà assise, à cette table ou à une autre ;
   - `NOT_YOUR_SEAT` : le siège n'est pas lié à la session ;
-  - `GAME_STARTED` : Prêt alors que la partie a commencé ;
+  - `GAME_STARTED` : Prêt, changement de siège ou départ alors que la partie a commencé ;
   - `NO_GAME` : action de jeu avant le début de la partie ;
   - `PAUSED` : action pendant une pause d'affichage après le 8ᵉ pli (entrée 3). Ce n'est pas une erreur du joueur :
     le client n'affiche aucun texte ;
@@ -153,3 +154,32 @@ Les identifiants du protocole sont en anglais.
   illégale reste `ILLEGAL_CARD`, annonce ou pas. Un contre ou un surcontre non offert est `ILLEGAL_BID`.
 - **Contre :** après le contre, les deux sièges de l'équipe contrée sont dans `toAct`, chacun avec son chrono ; chacun
   peut passer ou surcontrer. Le jeu automatique ne contre, ne surcontre ni n'annonce jamais.
+
+## Sièges avant la partie (epic 3, entrée 6)
+
+| Fixture | Sens | Forme |
+| --- | --- | --- |
+| `change-seat.json` | client → serveur | `{ type: "changeSeat", cmdId, tableId, seat, to }` — passer de `seat` au siège libre `to` |
+| `leave-table.json` | client → serveur | `{ type: "leaveTable", cmdId, tableId, seat }` — quitter la table |
+| `table-exit-left.json` | serveur → client | `{ type: "tableExit", tableId, reason: "LEFT" }` — la session de cette connexion a quitté la table |
+| `table-exit-closed.json` | serveur → client | `tableExit` avec `reason: "CLOSED"` — la table a fermé, son dernier joueur assis parti |
+| `rejected-table-full.json` | serveur → client | `rejected TABLE_FULL` d'un `openTable` |
+
+- **Le créateur s'assoit :** `createTable` assoit aussitôt la session créatrice en N, pas prête. Toute table a donc
+  quelqu'un d'assis dès sa naissance. Une session déjà assise à une table (ou en train de s'y asseoir) reçoit
+  `rejected ALREADY_SEATED`, et aucune table n'est créée.
+- **Une session, une table, un siège :** `takeSeat` d'une session déjà assise, à cette table ou à une autre, reçoit
+  `ALREADY_SEATED`.
+- **Changer de siège :** avant la partie seulement. Le siège quitté devient libre, `to` est lié à la session avec
+  `ready: false`, et chaque connexion reçoit une vue de `version` supérieure. `to` pris : `SEAT_TAKEN` ; partie
+  commencée : `GAME_STARTED` ; `seat` non lié à la session : `NOT_YOUR_SEAT`.
+- **Quitter :** avant la partie seulement (`GAME_STARTED` sinon ; `NOT_YOUR_SEAT` si le siège n'est pas le sien). Le
+  siège devient libre ; les autres gardent leur Prêt. Chaque connexion de la session qui part reçoit
+  `tableExit LEFT` et ne suit plus la table. La session est libérée : elle peut s'asseoir ailleurs ou créer une table.
+- **Fermeture :** quand le dernier joueur assis part, il reçoit `tableExit LEFT`, toute autre connexion qui suivait la
+  table `tableExit CLOSED`, puis la table disparaît : tout message qui l'atteint encore reçoit `UNKNOWN_TABLE`.
+- **`tableExit`** veut dire « vous n'êtes plus à cette table », quelle qu'en soit la cause : le client revient à
+  l'accueil avec un message. `reason` vaut `LEFT | CLOSED` ; l'entrée 5 ajoutera les siennes.
+- **Lien refusé :** `openTable` d'une table pleine d'autres sessions reçoit `TABLE_FULL` (une session assise à sa
+  table pleine la rouvre normalement) ; d'une table inconnue, `UNKNOWN_TABLE`. Dans les deux cas le client revient à
+  l'accueil : « Cette table est complète. » ou « Cette table n'existe plus. ».

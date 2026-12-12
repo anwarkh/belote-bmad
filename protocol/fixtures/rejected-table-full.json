@@ -1,0 +1,5 @@
+{
+  "type": "rejected",
+  "cmdId": "c-2",
+  "code": "TABLE_FULL"
+}

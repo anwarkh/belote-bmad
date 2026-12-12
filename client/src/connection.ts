@@ -9,6 +9,7 @@ import {
   type Rejected,
   type TableCommand,
   type TableCreated,
+  type TableExit,
   type TableView,
 } from './protocol';
 import { store as appStore, type ConnectionStatus, type Store, type Versioned } from './store';
@@ -54,8 +55,11 @@ export type ConnectionDeps = {
   newCmdId: () => string;
 };
 
-/** What the screens hear besides views: a created table, or the refusal of one of their commands. */
-export type ConnectionEvent = TableCreated | (Rejected & { cmdId: string });
+/**
+ * What the screens hear besides views: a created table, the refusal of one of their commands, or a table that let
+ * this connection go (`tableExit`, entry 6).
+ */
+export type ConnectionEvent = TableCreated | (Rejected & { cmdId: string }) | TableExit;
 
 export type Connection = {
   /**
@@ -183,6 +187,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
         }
         return;
       case 'tableCreated':
+      case 'tableExit':
         emit(message);
         return;
       case 'tableView':

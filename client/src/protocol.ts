@@ -15,6 +15,8 @@ export type Line =
   | 'CAPOT_FAILED'
   | 'UNANNOUNCED_CAPOT';
 export type DeclarationKind = 'BELOTE' | 'REBELOTE';
+/** Why a connection is no longer at a table (entry 6): its session left, or the table closed. */
+export type ExitReason = 'LEFT' | 'CLOSED';
 /** The display pause after the eighth trick (AD-5): the trick, then the deal score. */
 export type Pause = 'trick' | 'dealScore';
 
@@ -49,7 +51,8 @@ export type RejectionCode =
   | 'ILLEGAL_DECLARATION'
   | 'WRONG_PHASE'
   | 'GAME_OVER'
-  | 'PAUSED';
+  | 'PAUSED'
+  | 'TABLE_FULL';
 
 export type Rejected = {
   type: 'rejected';
@@ -75,6 +78,12 @@ export type PlayCard = {
   card: string;
   declaration?: DeclarationKind;
 };
+/** Before the game: move from `seat` to the free seat `to`, not ready (entry 6). */
+export type ChangeSeat = { type: 'changeSeat'; cmdId: string; tableId: string; seat: Seat; to: Seat };
+/** Before the game: leave the table, freeing `seat` (entry 6). */
+export type LeaveTable = { type: 'leaveTable'; cmdId: string; tableId: string; seat: Seat };
+/** This connection is no longer at `tableId` and no longer follows it (entry 6). */
+export type TableExit = { type: 'tableExit'; tableId: string; reason: ExitReason };
 export type Double = { type: 'double'; cmdId: string; tableId: string; seat: Seat };
 export type Redouble = { type: 'redouble'; cmdId: string; tableId: string; seat: Seat };
 
@@ -144,13 +153,15 @@ export type TableCommand =
   | Pass
   | Double
   | Redouble
-  | PlayCard;
+  | PlayCard
+  | ChangeSeat
+  | LeaveTable;
 
 /** A table command before `connection.send` gives it its `cmdId`. */
 export type CommandInput = TableCommand extends infer C ? (C extends TableCommand ? Omit<C, 'cmdId'> : never) : never;
 
 export type ClientMessage = Hello | Ping | TableCommand;
-export type ServerMessage = Welcome | Ping | Rejected | TableCreated | TableView;
+export type ServerMessage = Welcome | Ping | Rejected | TableCreated | TableView | TableExit;
 export type Message = ClientMessage | ServerMessage;
 
 export const SEATS: readonly Seat[] = ['N', 'E', 'S', 'W'];
@@ -170,6 +181,7 @@ const LINES: readonly Line[] = [
 ];
 const DECLARATIONS: readonly DeclarationKind[] = ['BELOTE', 'REBELOTE'];
 const PAUSES: readonly Pause[] = ['trick', 'dealScore'];
+const EXIT_REASONS: readonly ExitReason[] = ['LEFT', 'CLOSED'];
 const REJECTION_CODES: readonly RejectionCode[] = [
   'BAD_MESSAGE',
   'PSEUDO_TAKEN',
@@ -186,6 +198,7 @@ const REJECTION_CODES: readonly RejectionCode[] = [
   'WRONG_PHASE',
   'GAME_OVER',
   'PAUSED',
+  'TABLE_FULL',
 ];
 const CARD_CODE = /^[789TJQKA][SHDC]$/;
 
@@ -428,8 +441,14 @@ function parseData(data: Record<string, unknown>): Message | null {
         card: card(data.card),
         declaration: optional(data.declaration, declaration),
       });
+    case 'changeSeat':
+      return { type: 'changeSeat', ...seatCommand(data), to: seat(data.to) };
+    case 'leaveTable':
+      return { type: 'leaveTable', ...seatCommand(data) };
     case 'tableView':
       return tableView(data);
+    case 'tableExit':
+      return { type: 'tableExit', tableId: str(data.tableId), reason: oneOf(EXIT_REASONS, data.reason) };
     default:
       return null;
   }
@@ -454,7 +473,14 @@ export function parseMessage(raw: string): Message | null {
   }
 }
 
-const SERVER_TYPES: readonly ServerMessage['type'][] = ['welcome', 'ping', 'rejected', 'tableCreated', 'tableView'];
+const SERVER_TYPES: readonly ServerMessage['type'][] = [
+  'welcome',
+  'ping',
+  'rejected',
+  'tableCreated',
+  'tableView',
+  'tableExit',
+];
 
 /** Parses a frame received from the server. Returns `null` for anything that is not a server message. */
 export function parseServerMessage(raw: string): ServerMessage | null {

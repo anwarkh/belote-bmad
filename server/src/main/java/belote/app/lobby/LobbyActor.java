@@ -23,9 +23,11 @@ import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
 import belote.app.lobby.LobbyMessage.SeatReleased;
 import belote.app.lobby.LobbyMessage.SessionExpired;
+import belote.app.lobby.LobbyMessage.TableClosed;
 import belote.app.lobby.LobbyMessage.TakeSeat;
 import belote.app.table.TableActor;
 import belote.app.table.TableDirectory;
+import belote.app.table.TableEvents;
 import belote.app.table.TableIds;
 import belote.app.table.TableMessage;
 
@@ -40,12 +42,14 @@ import belote.app.table.TableMessage;
  * <p>It also owns the registry of table actors and the relation session → at most one table (AD-8). It creates and
  * starts each {@link TableActor}, then publishes a new immutable {@link TableDirectory}, read by the WebSocket adapter
  * through {@link #tables()} to route table commands. An arrival at a table reserves the session for that table before
- * the table confirms; a refusal releases it.
+ * the table confirms; a refusal releases it. The creator of a table is seated at N at once, so every table has someone
+ * seated from birth. A leave releases the session ({@link SeatReleased}); the table alone decides it is empty and tells
+ * {@link TableClosed}, upon which the lobby drops it from the registry, then stops its actor.
  */
 public final class LobbyActor extends Actor<LobbyMessage> {
 
     public static final String PSEUDO_TAKEN = "PSEUDO_TAKEN";
-    public static final String UNKNOWN_TABLE = "UNKNOWN_TABLE";
+    public static final String UNKNOWN_TABLE = TableActor.UNKNOWN_TABLE;
     /** A command from a token the lobby does not know: a protocol error, as the adapter only sends after welcome. */
     public static final String BAD_MESSAGE = "BAD_MESSAGE";
 
@@ -107,20 +111,52 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             case CreateTable create -> onCreateTable(create);
             case TakeSeat take -> onTakeSeat(take);
             case SeatReleased released -> tableByToken.remove(released.sessionToken(), released.tableId());
+            case TableClosed closed -> onTableClosed(closed);
         }
     }
 
     private void onCreateTable(CreateTable create) {
-        if (!sessionsByToken.containsKey(create.sessionToken())) {
+        Session session = sessionsByToken.get(create.sessionToken());
+        if (session == null) {
             create.reply().rejected(create.cmdId(), BAD_MESSAGE);
             return;
         }
+        if (tableByToken.containsKey(session.token)) {
+            create.reply().rejected(create.cmdId(), TableActor.ALREADY_SEATED); // one table per session (AD-8)
+            return;
+        }
         String tableId = tableIds.get();
-        TableActor table = new TableActor(tableId, seeds, clock, scheduler);
+        String token = session.token;
+        TableEvents events = new TableEvents() {
+            @Override
+            public void seatLeft(String sessionToken) {
+                tell(new SeatReleased(sessionToken, tableId));
+            }
+
+            @Override
+            public void closed() {
+                tell(new TableClosed(tableId));
+            }
+        };
+        TableActor table = new TableActor(tableId, token, session.pseudo, events, seeds, clock, scheduler);
+        tableByToken.put(token, tableId);
         table.start();
         tables = tables.with(table); // published before the reply, so the creator can open it at once
         log.atInfo().addKeyValue("tableId", tableId).addKeyValue("tables", tables.size()).log("table created");
         create.reply().created(create.cmdId(), tableId);
+    }
+
+    /** The table is empty: gone from the registry first, then stopped, so it still answers what was queued. */
+    private void onTableClosed(TableClosed closed) {
+        TableActor table = tables.find(closed.tableId()).orElse(null);
+        if (table == null) {
+            return;
+        }
+        tables = tables.without(closed.tableId());
+        tableByToken.values().removeIf(closed.tableId()::equals);
+        table.stop();
+        log.atInfo().addKeyValue("tableId", closed.tableId()).addKeyValue("tables", tables.size())
+                .log("table removed");
     }
 
     private void onTakeSeat(TakeSeat take) {
@@ -135,7 +171,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             return;
         }
         if (tableByToken.containsKey(session.token)) {
-            // One table per session (AD-8), whether it is this one or another; entry 6 lets a player leave.
+            // One table per session (AD-8), whether it is this one or another; leaving the table releases it.
             take.sink().rejected(take.cmdId(), TableActor.ALREADY_SEATED);
             return;
         }
