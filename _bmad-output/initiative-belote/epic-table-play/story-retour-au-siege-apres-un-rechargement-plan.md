@@ -81,6 +81,8 @@ context:
 
 `tableByToken` also holds a reservation while a `takeSeat` is in flight. A `welcome` in that window names the reserved table, which is harmless: if the seat is refused, clicking the button ends on the watcher view. In the same way, `seatedTableId` can go stale across tabs, for example after leaving the table in another tab. Clicking the button then reaches the watcher view, or `UNKNOWN_TABLE`, which already sends the player home with a notice (entry 6).
 
+A session expires after `SESSION_TTL_MS` (60 s) offline, but today its seat and its `tableByToken` entry stay. A `hello` with that token then makes a new session, under any pseudo, and its `welcome` names the table. **Decision (human, 2026-12-13):** this entry leaves it as it is. A separate entry, delivered after this one, frees the seat of an expired session before the game; during a game the seat stays bound to the token until the game ends (`deferred-work.md`).
+
 ## Verification
 
 **Commands:**
