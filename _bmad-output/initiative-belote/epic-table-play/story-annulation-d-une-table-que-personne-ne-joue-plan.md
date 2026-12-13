@@ -3,7 +3,7 @@ title: "Annulation d'une table que personne ne joue"
 type: 'feature'
 ticket: '5'
 created: '2026-12-12'
-status: 'built'
+status: 'done'
 baseline_revision: 'babcb1f2f329019f3816a4dc8fcee15c3770ad21'
 route: 'full'
 route_source: 'auto'
