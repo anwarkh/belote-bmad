@@ -22,8 +22,9 @@ public interface TableEvents {
     void seatLeft(String sessionToken);
 
     /**
-     * The last seated player left: every watcher already got its {@code exit}. The lobby removes the table from the
-     * registry and stops its actor; until then the table refuses every message with {@code UNKNOWN_TABLE}.
+     * The last seated player left, or nobody plays the table any more (FR-47): every watcher already got its
+     * {@code exit}. The lobby removes the table from the registry and stops its actor;
+     * until then the table refuses every message with {@code UNKNOWN_TABLE}.
      */
     void closed();
 }

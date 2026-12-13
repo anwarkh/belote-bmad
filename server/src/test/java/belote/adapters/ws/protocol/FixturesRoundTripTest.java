@@ -87,6 +87,7 @@ class FixturesRoundTripTest {
             Map.entry("leave-table.json", LeaveTable.class),
             Map.entry("table-exit-left.json", TableExit.class),
             Map.entry("table-exit-closed.json", TableExit.class),
+            Map.entry("table-exit-cancelled.json", TableExit.class),
             Map.entry("rejected-table-full.json", Rejected.class));
 
     /** Field names that would leak hidden information (AD-6): other hands, the seed, the Rng state. */
@@ -219,7 +220,8 @@ class FixturesRoundTripTest {
     @Test
     void aTableExitNamesItsReason() throws IOException {
         for (Map.Entry<String, Messages.ExitReason> entry : Map.of("table-exit-left.json", Messages.ExitReason.LEFT,
-                "table-exit-closed.json", Messages.ExitReason.CLOSED).entrySet()) {
+                "table-exit-closed.json", Messages.ExitReason.CLOSED,
+                "table-exit-cancelled.json", Messages.ExitReason.CANCELLED).entrySet()) {
             TableExit exit = (TableExit) MAPPER.readValue(Files.readString(fixturesDir().resolve(entry.getKey())),
                     Message.class);
             assertThat(exit.reason()).isEqualTo(entry.getValue());

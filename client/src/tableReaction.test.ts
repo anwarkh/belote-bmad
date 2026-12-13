@@ -11,6 +11,12 @@ describe('tableReaction', () => {
     });
   });
 
+  it('sends home with the cancellation text when nobody played the table any more', () => {
+    expect(tableReaction({ type: 'tableExit', tableId: 't-1', reason: 'CANCELLED' }, 't-1')).toEqual({
+      home: 'La partie a été annulée : plus personne ne jouait.',
+    });
+  });
+
   it('ignores a tableExit of another table', () => {
     expect(tableReaction({ type: 'tableExit', tableId: 't-2', reason: 'CLOSED' }, 't-1')).toBeNull();
   });

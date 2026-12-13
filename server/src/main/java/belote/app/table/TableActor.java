@@ -65,6 +65,12 @@ import belote.domain.Seat;
  * every message with {@link #UNKNOWN_TABLE} (a {@code TakeSeat} also runs its {@code onRefused}), until the lobby
  * stops it. A table whose four seats are held by other sessions refuses a new watcher with {@link #TABLE_FULL}.
  *
+ * <p>Absence (FR-47, AD-14): each {@link SeatState} counts the automatic moves played for it in a row, in the same
+ * change as the move: an accepted {@code AutoPlay(TIMEOUT)} adds one, a forced move nothing, an accepted move of the
+ * player resets it. When the four seats are absent, the table cancels the game: the move that made the last seat
+ * absent is not shown, every watcher gets {@code exit CANCELLED} and the lobby is told {@link TableEvents#closed},
+ * the same close as an empty table.
+ *
  * <p>Logs carry the {@code tableId}, the {@code version} and the game seed, never a pseudo or a token (AD-7).
  */
 public final class TableActor extends Actor<TableMessage> {
@@ -80,6 +86,8 @@ public final class TableActor extends Actor<TableMessage> {
     public static final String LEFT = "LEFT";
     /** Exit reason: the table closed, its last seated player gone. */
     public static final String CLOSED = "CLOSED";
+    /** Exit reason: the table cancelled the game, nobody playing it any more (FR-47). */
+    public static final String CANCELLED = "CANCELLED";
     /** A move during a display pause: not a player error, the table is only showing the end of a deal. */
     public static final String PAUSED = "PAUSED";
 
@@ -261,14 +269,18 @@ public final class TableActor extends Actor<TableMessage> {
         leaving.forEach(watcher -> watcher.sink().exit(tableId, LEFT));
         TableState next = state.withSeat(leave.seat(), SeatState.EMPTY);
         if (next.noneSeated()) {
-            close(next);
+            close(next, CLOSED);
         } else {
             change(next);
         }
     }
 
-    /** The table is empty: every remaining watcher hears {@code exit CLOSED} before the lobby is told (AD-1). */
-    private void close(TableState last) {
+    /**
+     * The table is empty ({@link #CLOSED}) or nobody plays it any more ({@link #CANCELLED}): every remaining watcher
+     * hears {@code exit} with {@code reason} before the lobby is told (AD-1). Every session still seated is released
+     * first, as {@link #onLeave} does, so it may sit elsewhere as soon as it hears its {@code exit}.
+     */
+    private void close(TableState last, String reason) {
         state = last.nextVersion();
         closed = true;
         turnTimers.values().forEach(ScheduledTimer::cancel);
@@ -278,10 +290,13 @@ public final class TableActor extends Actor<TableMessage> {
             displayTimer.cancel();
             displayTimer = null;
         }
+        last.seats().stream().filter(seat -> !seat.isEmpty())
+                .forEach(seat -> events.seatLeft(seat.sessionToken()));
         List<Watcher> remaining = List.copyOf(watchers.values());
         watchers.clear();
-        remaining.forEach(watcher -> watcher.sink().exit(tableId, CLOSED));
-        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version()).log("table closed");
+        remaining.forEach(watcher -> watcher.sink().exit(tableId, reason));
+        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
+                .addKeyValue("reason", reason).log("table closed");
         events.closed();
     }
 
@@ -303,7 +318,8 @@ public final class TableActor extends Actor<TableMessage> {
         Decision decision = Engine.decide(current, play.action(), Rng.of(current.dealSeed(), current.rngCounter()));
         switch (decision) {
             case Decision.Rejected rejected -> reject(play.sink(), play.cmdId(), rejected.code().name());
-            case Decision.Accepted accepted -> accept(play.seat(), accepted);
+            case Decision.Accepted accepted ->
+                    accept(play.seat(), state.seat(play.seat()).afterOwnMove(), accepted);
         }
     }
 
@@ -367,20 +383,26 @@ public final class TableActor extends Actor<TableMessage> {
             case Decision.Accepted accepted -> {
                 log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version() + 1)
                         .addKeyValue("seat", seat.name()).addKeyValue("reason", reason.name()).log("auto play");
-                accept(seat, accepted);
+                accept(seat, state.seat(seat).afterAutoPlay(reason), accepted);
             }
         }
     }
 
     /**
-     * Adopts an accepted move of {@code seat}, which gets a fresh chrono should it stay in {@code toAct}. The move
-     * that plays out the deal sets the {@link Pause#TRICK} pause in the same change.
+     * Adopts an accepted move of {@code seat}, which gets a fresh chrono should it stay in {@code toAct}, with its
+     * absence count {@code counted} in the same change (FR-47). The move that plays out the deal sets the
+     * {@link Pause#TRICK} pause in the same change. The move that leaves the four seats absent cancels the game.
      */
-    private void accept(Seat seat, Decision.Accepted accepted) {
+    private void accept(Seat seat, SeatState counted, Decision.Accepted accepted) {
         deadlines.remove(seat);
         GameState next = accepted.state();
         boolean playedOut = next.phase() == Phase.DEAL_OVER || next.phase() == Phase.GAME_OVER;
-        change(playedOut ? state.withGame(next).withPause(Pause.TRICK) : state.withGame(next));
+        TableState after = state.withSeat(seat, counted).withGame(next);
+        if (after.allAbsent()) {
+            close(after, CANCELLED);
+            return;
+        }
+        change(playedOut ? after.withPause(Pause.TRICK) : after);
         if (playedOut) {
             log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                     .addKeyValue("phase", next.phase().name()).log("deal played out");

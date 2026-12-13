@@ -144,8 +144,8 @@ public final class Messages {
     public record LeaveTable(String cmdId, String tableId, Seat seat) implements SeatCommand {
     }
 
-    /** Why a connection is no longer at a table: its session left, or the table closed. */
-    public enum ExitReason { LEFT, CLOSED }
+    /** Why a connection is no longer at a table: its session left, the table closed, or it cancelled the game. */
+    public enum ExitReason { LEFT, CLOSED, CANCELLED }
 
     /** Server to client: this connection is no longer at {@code tableId} and no longer follows it. */
     @JsonTypeName("tableExit")

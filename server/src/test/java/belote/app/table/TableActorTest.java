@@ -823,6 +823,105 @@ class TableActorTest {
         assertThat(scheduler.pendingCount()).isEqualTo(1);
     }
 
+    @Test
+    void aTableNobodyPlaysIsCancelledAtTheTwelfthTimeoutAndNotBefore() throws Exception {
+        Recorder watcher = watch("conn-w", "token-w");
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
+        Map<Seat, TableView> views = readyAll(seats);
+        watcher.nextViews(4);
+        Seat dealer = views.get(Seat.N).game().orElseThrow().dealer();
+
+        // Four passes by timeout redeal: every seat counts one more after each deal, 1 → 2 → 3.
+        for (int timeouts = 1; timeouts <= 11; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+            watcher.nextView();
+        }
+        PlayerView game = views.get(Seat.N).game().orElseThrow();
+        assertThat(game.phase()).isEqualTo(Phase.BIDDING);
+        assertThat(game.dealer()).as("the third deal dealt").isEqualTo(dealer.next().next());
+        assertThat(lobbyEvents).isEmpty();
+
+        scheduler.advance(TURN);
+
+        // The move that made the fourth seat absent is not shown: every connection goes home at once.
+        for (Recorder recorder : seats.values()) {
+            assertThat(recorder.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        }
+        assertThat(watcher.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        for (Seat seat : Seat.values()) {
+            assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:" + token(seat));
+        }
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+        assertThat(scheduler.pendingCount()).as("no timer left").isZero();
+
+        Recorder late = new Recorder();
+        table.tell(new Watch("conn-n2", "c-1", token(Seat.N), late));
+        assertThat(late.nextRejected()).isEqualTo("c-1:UNKNOWN_TABLE");
+        table.tell(new Play("c-2", token(Seat.N), Seat.N, new Action.Pass(Seat.N), late));
+        assertThat(late.nextRejected()).isEqualTo("c-2:UNKNOWN_TABLE");
+        assertNothingMore(watcher, late);
+        assertNothingMore(seats.values().toArray(Recorder[]::new));
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void aMoveOfThePlayerResetsItsCountAndDelaysTheCancellation() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        for (int timeouts = 1; timeouts <= 11; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+        }
+
+        // The last seat, at two, passes on its own: it counts zero, the three others three.
+        Seat last = onlySeatToAct(views);
+        Seat dealer = views.get(Seat.N).game().orElseThrow().dealer();
+        table.tell(new Play("c-1", token(last), last, new Action.Pass(last), seats.get(last)));
+        views = nextViews(seats);
+        assertThat(views.get(Seat.N).game().orElseThrow().dealer()).as("its pass redealt").isEqualTo(dealer.next());
+
+        // Two more deals of timeouts bring it to two; the first timeout of the deal after brings it to three.
+        for (int timeouts = 1; timeouts <= 8; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+        }
+        assertThat(onlySeatToAct(views)).isEqualTo(last);
+        assertThat(lobbyEvents).isEmpty();
+
+        scheduler.advance(TURN);
+        for (Recorder recorder : seats.values()) {
+            assertThat(recorder.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        }
+        for (Seat seat : Seat.values()) {
+            assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:" + token(seat));
+        }
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+    }
+
+    @Test
+    void threeAbsentSeatsDoNotCancelWhileTheFourthKeepsPlaying() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Seat player = Seat.N;
+
+        // Six deals of passes: the three others time out six times each, North passes on its own.
+        for (int moves = 0; moves < 24; moves++) {
+            Seat seat = onlySeatToAct(views);
+            if (seat == player) {
+                table.tell(new Play("p-" + moves, token(seat), seat, new Action.Pass(seat), seats.get(seat)));
+            } else {
+                scheduler.advance(TURN);
+            }
+            views = nextViews(seats);
+        }
+
+        assertThat(views.get(Seat.N).game().orElseThrow().phase()).isEqualTo(Phase.BIDDING);
+        assertThat(lobbyEvents).isEmpty();
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+    }
+
     // --- helpers ---------------------------------------------------------------------------------------------
 
     private static boolean isOverWithoutPause(Map<Seat, TableView> views) {
@@ -858,7 +957,8 @@ class TableActorTest {
 
     /**
      * One step of a game left to the table, as {@link TieFinder} replays it: a pause runs out, a forced move goes out,
-     * the first speaker of a deal bids its first legal bid by command, or the seat to act runs out of time.
+     * a seat moves by command ({@link #commandOf}), or the seat to act runs out of time. North keeps playing so the
+     * table, never left by all four, is not cancelled (FR-47).
      */
     private Map<Seat, TableView> tableStep(Map<Seat, Recorder> seats, Map<Seat, TableView> views)
             throws InterruptedException {
@@ -871,13 +971,29 @@ class TableActorTest {
             return nextViews(seats);
         }
         Seat seat = onlySeatToAct(views);
-        PlayerView game = views.get(seat).game().orElseThrow();
-        if (game.phase() == Phase.BIDDING && game.bids().isEmpty()) {
-            table.tell(new Play("bid-" + game.dealer(), token(seat), seat, firstBid(game), seats.get(seat)));
+        Optional<Action> command = commandOf(seat, views.get(seat).game().orElseThrow());
+        if (command.isPresent()) {
+            table.tell(new Play("step-" + views.get(seat).version(), token(seat), seat, command.get(),
+                    seats.get(seat)));
         } else {
             scheduler.advance(TURN);
         }
         return nextViews(seats);
+    }
+
+    /**
+     * The move {@code seat} makes by command in a game left to the table, if any: the first speaker of a deal bids its
+     * first legal bid; North passes the bidding otherwise and plays its first legal action. Every other move is a
+     * timeout.
+     */
+    private static Optional<Action> commandOf(Seat seat, PlayerView game) {
+        if (game.phase() == Phase.BIDDING && game.bids().isEmpty()) {
+            return Optional.of(firstBid(game));
+        }
+        if (seat != Seat.N) {
+            return Optional.empty();
+        }
+        return Optional.of(game.phase() == Phase.BIDDING ? new Action.Pass(seat) : game.legalActions().getFirst());
     }
 
     private static Action firstBid(PlayerView game) {
@@ -912,9 +1028,8 @@ class TableActorTest {
                 Optional<Seat> forced = Engine.forcedSeat(state);
                 Seat seat = state.toAct().iterator().next();
                 Action action = forced.isPresent() ? new Action.AutoPlay(forced.get(), Action.AutoPlay.Reason.FORCED)
-                        : state.phase() == Phase.BIDDING && state.bids().isEmpty()
-                                ? firstBid(Engine.viewFor(state, seat))
-                                : new Action.AutoPlay(seat, Action.AutoPlay.Reason.TIMEOUT);
+                        : commandOf(seat, Engine.viewFor(state, seat))
+                                .orElse(new Action.AutoPlay(seat, Action.AutoPlay.Reason.TIMEOUT));
                 Decision decision = Engine.decide(state, action, Rng.of(state.dealSeed(), state.rngCounter()));
                 state = ((Decision.Accepted) decision).state();
             }

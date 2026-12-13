@@ -49,10 +49,11 @@ export const REJECTION_TEXT: Record<RejectionCode, string> = {
   TABLE_FULL: 'Cette table est complète.',
 };
 
-/** The home notice after a `tableExit` (entry 6). */
+/** The home notice after a `tableExit` (entries 5 and 6). */
 export const EXIT_TEXT: Record<ExitReason, string> = {
   LEFT: 'Vous avez quitté la table.',
   CLOSED: 'La table a été fermée : tous ses joueurs sont partis.',
+  CANCELLED: 'La partie a été annulée : plus personne ne jouait.',
 };
 
 /** Refusals that send the player home with their text: the table is full, or gone (entry 6). */

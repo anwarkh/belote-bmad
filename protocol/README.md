@@ -164,6 +164,7 @@ Les identifiants du protocole sont en anglais.
 | `leave-table.json` | client → serveur | `{ type: "leaveTable", cmdId, tableId, seat }` — quitter la table |
 | `table-exit-left.json` | serveur → client | `{ type: "tableExit", tableId, reason: "LEFT" }` — la session de cette connexion a quitté la table |
 | `table-exit-closed.json` | serveur → client | `tableExit` avec `reason: "CLOSED"` — la table a fermé, son dernier joueur assis parti |
+| `table-exit-cancelled.json` | serveur → client | `tableExit` avec `reason: "CANCELLED"` — la table a annulé la partie, plus personne ne jouait (entrée 5) |
 | `rejected-table-full.json` | serveur → client | `rejected TABLE_FULL` d'un `openTable` |
 
 - **Le créateur s'assoit :** `createTable` assoit aussitôt la session créatrice en N, pas prête. Toute table a donc
@@ -180,7 +181,13 @@ Les identifiants du protocole sont en anglais.
 - **Fermeture :** quand le dernier joueur assis part, il reçoit `tableExit LEFT`, toute autre connexion qui suivait la
   table `tableExit CLOSED`, puis la table disparaît : tout message qui l'atteint encore reçoit `UNKNOWN_TABLE`.
 - **`tableExit`** veut dire « vous n'êtes plus à cette table », quelle qu'en soit la cause : le client revient à
-  l'accueil avec un message. `reason` vaut `LEFT | CLOSED` ; l'entrée 5 ajoutera les siennes.
+  l'accueil avec un message. `reason` vaut `LEFT | CLOSED | CANCELLED`.
+- **Annulation (entrée 5, FR-47) :** la table compte, pour chaque siège, les coups qu'elle a joués pour lui d'affilée :
+  un dépassement de chrono en ajoute un, un coup forcé ne change rien, un coup du joueur remet le compte à zéro. Ce
+  compte n'est jamais sur le fil. Quand les quatre sièges en sont à 3, la table annule la partie : le coup qui y mène
+  n'est pas diffusé, chaque connexion qui suivait la table, assise ou non, reçoit `tableExit CANCELLED`, les sessions
+  assises sont libérées et la table disparaît comme à la fermeture (`UNKNOWN_TABLE` ensuite). Le client revient à
+  l'accueil : « La partie a été annulée : plus personne ne jouait. ».
 - **Lien refusé :** `openTable` d'une table pleine d'autres sessions reçoit `TABLE_FULL` (une session assise à sa
   table pleine la rouvre normalement) ; d'une table inconnue, `UNKNOWN_TABLE`. Dans les deux cas le client revient à
   l'accueil : « Cette table est complète. » ou « Cette table n'existe pas ou plus. ».

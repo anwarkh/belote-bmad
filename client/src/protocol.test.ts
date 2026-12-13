@@ -52,6 +52,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'leave-table.json': 'leaveTable',
   'table-exit-left.json': 'tableExit',
   'table-exit-closed.json': 'tableExit',
+  'table-exit-cancelled.json': 'tableExit',
   'rejected-table-full.json': 'rejected',
 };
 
@@ -243,6 +244,10 @@ describe('seats before the game (entry 6)', () => {
   it('names the reason of a table exit, and rejects an unknown one', () => {
     expect(parseServerMessage(read('table-exit-left.json'))).toMatchObject({ type: 'tableExit', reason: 'LEFT' });
     expect(parseServerMessage(read('table-exit-closed.json'))).toMatchObject({ type: 'tableExit', reason: 'CLOSED' });
+    expect(parseServerMessage(read('table-exit-cancelled.json'))).toMatchObject({
+      type: 'tableExit',
+      reason: 'CANCELLED',
+    });
     const exit = JSON.parse(read('table-exit-left.json'));
     expect(parseServerMessage(JSON.stringify({ ...exit, reason: 'KICKED' }))).toBeNull();
     expect(parseServerMessage(JSON.stringify({ ...exit, tableId: undefined }))).toBeNull();

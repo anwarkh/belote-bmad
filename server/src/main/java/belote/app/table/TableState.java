@@ -64,6 +64,11 @@ public record TableState(Optional<GameState> game, List<SeatState> seats, Option
         return seats.stream().allMatch(seat -> !seat.isEmpty() && seat.ready());
     }
 
+    /** Whether the four seats are bound and every one of them is absent (FR-47): nobody plays this table any more. */
+    public boolean allAbsent() {
+        return seats.stream().allMatch(seat -> !seat.isEmpty() && seat.isAbsent());
+    }
+
     /** This state with {@code seat} replaced. The version is left as is: {@link TableActor} bumps it. */
     TableState withSeat(Seat seat, SeatState state) {
         List<SeatState> next = new ArrayList<>(seats);

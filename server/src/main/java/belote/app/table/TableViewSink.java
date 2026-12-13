@@ -22,7 +22,8 @@ public interface TableViewSink {
 
     /**
      * This connection is no longer at table {@code tableId} and no longer follows it: {@code reason} is
-     * {@code LEFT} (its session left the table) or {@code CLOSED} (the table closed).
+     * {@code LEFT} (its session left the table), {@code CLOSED} (the table closed) or {@code CANCELLED} (the table
+     * cancelled the game, nobody playing it any more).
      */
     void exit(String tableId, String reason);
 }

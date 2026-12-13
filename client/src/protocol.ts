@@ -15,8 +15,11 @@ export type Line =
   | 'CAPOT_FAILED'
   | 'UNANNOUNCED_CAPOT';
 export type DeclarationKind = 'BELOTE' | 'REBELOTE';
-/** Why a connection is no longer at a table (entry 6): its session left, or the table closed. */
-export type ExitReason = 'LEFT' | 'CLOSED';
+/**
+ * Why a connection is no longer at a table: its session left, or the table closed (entry 6), or the table cancelled
+ * the game, nobody playing it any more (entry 5, FR-47).
+ */
+export type ExitReason = 'LEFT' | 'CLOSED' | 'CANCELLED';
 /** The display pause after the eighth trick (AD-5): the trick, then the deal score. */
 export type Pause = 'trick' | 'dealScore';
 
@@ -181,7 +184,7 @@ const LINES: readonly Line[] = [
 ];
 const DECLARATIONS: readonly DeclarationKind[] = ['BELOTE', 'REBELOTE'];
 const PAUSES: readonly Pause[] = ['trick', 'dealScore'];
-const EXIT_REASONS: readonly ExitReason[] = ['LEFT', 'CLOSED'];
+const EXIT_REASONS: readonly ExitReason[] = ['LEFT', 'CLOSED', 'CANCELLED'];
 const REJECTION_CODES: readonly RejectionCode[] = [
   'BAD_MESSAGE',
   'PSEUDO_TAKEN',

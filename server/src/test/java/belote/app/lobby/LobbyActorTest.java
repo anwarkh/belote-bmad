@@ -3,6 +3,7 @@ package belote.app.lobby;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -168,6 +169,53 @@ class LobbyActorTest {
         lobby.tell(new TakeSeat("c-3", "token-2", "table-1", Seat.S, dominique));
         assertThat(dominique.next()).isEqualTo("c-3:UNKNOWN_TABLE");
         assertThat(createTable("c-4", "token-1")).as("the leaver is free again").isEqualTo("created:c-4:table-2");
+    }
+
+    @Test
+    void aTableNobodyPlaysIsCancelledRemovedAndReleasesItsFourSessions() throws Exception {
+        List<String> pseudos = List.of("Camille", "Dominique", "Eve", "Frank");
+        for (int i = 0; i < 4; i++) {
+            hello("conn-" + (i + 1), pseudos.get(i), null);
+        }
+        createTable("c-1", "token-1");
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        List<Recorder> recorders = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Recorder recorder = new Recorder();
+            watch(recorder, "conn-" + (i + 1), "token-" + (i + 1), "table-1");
+            recorders.add(recorder);
+            if (i > 0) {
+                lobby.tell(new TakeSeat("s-" + i, "token-" + (i + 1), "table-1", Seat.values()[i], recorder));
+                for (Recorder each : recorders) {
+                    assertThat(each.next()).isInstanceOf(TableView.class);
+                }
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            table.tell(new TableMessage.SetReady("r-" + i, "token-" + (i + 1), Seat.values()[i], recorders.get(i)));
+            for (Recorder each : recorders) {
+                assertThat(each.next()).isInstanceOf(TableView.class);
+            }
+        }
+
+        // Nobody acts: each timeout is a view, until the twelfth cancels the game.
+        for (int timeouts = 1; timeouts <= 11; timeouts++) {
+            scheduler.advance(Timing.TURN_MS);
+            for (Recorder each : recorders) {
+                assertThat(each.next()).isInstanceOf(TableView.class);
+            }
+        }
+        scheduler.advance(Timing.TURN_MS);
+
+        for (Recorder each : recorders) {
+            assertThat(each.next()).isEqualTo("exit:table-1:CANCELLED");
+        }
+        assertThat(table.awaitStopped(Duration.ofSeconds(5))).as("the lobby stops the cancelled table").isTrue();
+        assertThat(lobby.tables().find("table-1")).isEmpty();
+        for (int i = 0; i < 4; i++) {
+            assertThat(createTable("n-" + i, "token-" + (i + 1))).as("session %d is free again", i + 1)
+                    .isEqualTo("created:n-" + i + ":table-" + (i + 2));
+        }
     }
 
     @Test
