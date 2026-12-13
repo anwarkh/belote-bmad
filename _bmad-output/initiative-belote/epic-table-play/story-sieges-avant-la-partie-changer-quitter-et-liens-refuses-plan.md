@@ -3,7 +3,7 @@ title: "Sièges avant la partie : changer, quitter et liens refusés"
 type: 'feature'
 ticket: '6'
 created: '2026-12-12'
-status: 'built'
+status: 'done'
 baseline_revision: '17f4570955bd0dd341f6cd885d84dac75abf32b7'
 route: 'full'
 route_source: 'auto'

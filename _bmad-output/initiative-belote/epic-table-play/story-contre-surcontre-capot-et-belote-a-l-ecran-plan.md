@@ -3,7 +3,7 @@ title: "Contre, surcontre, capot et belote à l'écran"
 type: 'feature'
 ticket: '4'
 created: '2026-12-12'
-status: 'built'
+status: 'done'
 baseline_revision: '83908e1ef2948467a39f4c68cb6e1c633553eb00'
 route: 'full'
 route_source: 'auto'
