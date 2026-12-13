@@ -249,7 +249,7 @@ belote/
 
 ```mermaid
 graph TB
-  subgraph VPS["VPS unique, hébergeur à choisir (Q-1)"]
+  subgraph VPS["VPS unique, OVH VPS-1 (Q-1)"]
     caddy["caddy : TLS automatique, reverse proxy, stream_close_delay"]
     subgraph app["conteneur app : Spring Boot"]
       wsA["/ws"]
@@ -304,7 +304,7 @@ sequenceDiagram
 
 ## Open Questions
 
-- **Q-1 — Hébergeur et nom de domaine.** Il n'existe pas encore d'offre confirmée qui reste dans les 10 €/mois, nom de domaine compris, avec au moins 2 Go de RAM. Les offres Hetzner CX n'étaient pas disponibles fin 2026, et l'offre OVH VPS-1 est à vérifier. Responsable : l'auteur, avant la story de déploiement.
+- **Q-1 — Hébergeur et nom de domaine.** Résolue le 2026-12-13 (entrée 1.1) : OVH VPS-1 sans engagement, 4 Go de RAM, Ubuntu 26.04, 5,39 € TTC/mois. Pas de domaine : `PUBLIC_HOST` est le nom d'hôte que donne OVH au VPS (`vps-xxxxxxxx.vps.ovh.net`). Détails et préparation du VPS dans `deploy/README.md`.
 - **Q-3 — Hypothèses de rythme.** Le chrono complet après une restauration (AD-4), les temps d'affichage du pli et du décompte (AD-5), et le fait que seul le dépassement du chrono compte pour l'inactivité (AD-14). À confirmer lors de la première partie entre humains.
 
 ## Deferred
