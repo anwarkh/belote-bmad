@@ -15,18 +15,24 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import belote.adapters.ws.protocol.Messages;
+import belote.adapters.ws.protocol.Messages.ChangeSeat;
 import belote.adapters.ws.protocol.Messages.Command;
 import belote.adapters.ws.protocol.Messages.CreateTable;
+import belote.adapters.ws.protocol.Messages.DoubleBid;
+import belote.adapters.ws.protocol.Messages.ExitReason;
 import belote.adapters.ws.protocol.Messages.Hello;
+import belote.adapters.ws.protocol.Messages.LeaveTable;
 import belote.adapters.ws.protocol.Messages.Message;
 import belote.adapters.ws.protocol.Messages.OpenTable;
 import belote.adapters.ws.protocol.Messages.Ping;
 import belote.adapters.ws.protocol.Messages.PlaceBid;
 import belote.adapters.ws.protocol.Messages.PlayCard;
+import belote.adapters.ws.protocol.Messages.RedoubleBid;
 import belote.adapters.ws.protocol.Messages.Rejected;
 import belote.adapters.ws.protocol.Messages.SeatCommand;
 import belote.adapters.ws.protocol.Messages.SetReady;
 import belote.adapters.ws.protocol.Messages.TableCreated;
+import belote.adapters.ws.protocol.Messages.TableExit;
 import belote.adapters.ws.protocol.Messages.TakeSeat;
 import belote.adapters.ws.protocol.Messages.Welcome;
 import belote.adapters.ws.protocol.TableViews;
@@ -40,6 +46,7 @@ import belote.app.table.TableView;
 import belote.app.table.TableViewSink;
 import belote.domain.Action;
 import belote.domain.Card;
+import belote.domain.Declaration;
 import belote.domain.Seat;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -54,7 +61,8 @@ import tools.jackson.databind.ObjectMapper;
  * <p>Table commands are accepted only after {@code welcome}. Creating a table and taking a seat go through the lobby
  * (AD-8); the other table commands go straight to the table, found in the lobby's published
  * {@link belote.app.table.TableDirectory} ({@code UNKNOWN_TABLE} otherwise). A connection follows at most one table:
- * {@code openTable} makes it a watcher of that table, and a lost connection is unwatched.
+ * {@code openTable} makes it a watcher of that table, and a lost connection is unwatched. A {@code tableExit} makes it
+ * forget that table.
  *
  * <p>Logs carry only the opaque connection id: never a pseudo, a token or a payload (AD-7).
  */
@@ -141,7 +149,10 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
                 new Reply(connection)));
     }
 
-    /** Required fields present, card code valid. Anything else is {@code BAD_MESSAGE}, without its {@code cmdId}. */
+    /**
+     * Required fields present, card code valid. Anything else is {@code BAD_MESSAGE}, without its {@code cmdId}; an
+     * unknown {@code declaration} already fails parsing, hence {@code BAD_MESSAGE} too.
+     */
     private static boolean isWellFormed(Command command) {
         if (command.cmdId() == null || command.cmdId().isBlank()) {
             return false;
@@ -150,6 +161,7 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             case CreateTable ignored -> true;
             case OpenTable open -> open.tableId() != null;
             case SeatCommand seatCommand when seatCommand.tableId() == null || seatCommand.seat() == null -> false;
+            case ChangeSeat move -> move.to() != null;
             case PlaceBid bid -> bid.value() != null && bid.trump() != null;
             case PlayCard play -> isCardCode(play.card());
             case SeatCommand ignored -> true;
@@ -172,22 +184,30 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             case CreateTable create ->
                     lobby.tell(new LobbyMessage.CreateTable(create.cmdId(), token, new CreateReply(connection)));
             case OpenTable open -> withTable(connection, open.cmdId(), open.tableId(),
-                    table -> connection.watch(table, new TableMessage.Watch(connection.id, token, sink)));
+                    table -> connection.watch(table, new TableMessage.Watch(connection.id, open.cmdId(), token, sink)));
             case TakeSeat take -> {
                 // The connection follows the table it sits at, through its own watch: one table per connection, and
                 // unwatched on close. Told before the lobby forwards the seat, so the table knows the watcher first.
                 lobby.tables().find(take.tableId()).ifPresent(table -> connection.watchIfNotWatching(table,
-                        new TableMessage.Watch(connection.id, token, sink)));
+                        new TableMessage.Watch(connection.id, take.cmdId(), token, sink)));
                 lobby.tell(new LobbyMessage.TakeSeat(take.cmdId(), token, take.tableId(),
                         TableViews.seat(take.seat()), sink));
             }
             case SetReady ready -> withTable(connection, ready.cmdId(), ready.tableId(), table -> table.tell(
                     new TableMessage.SetReady(ready.cmdId(), token, TableViews.seat(ready.seat()), sink)));
+            case ChangeSeat move -> withTable(connection, move.cmdId(), move.tableId(), table -> table.tell(
+                    new TableMessage.ChangeSeat(move.cmdId(), token, TableViews.seat(move.seat()),
+                            TableViews.seat(move.to()), sink)));
+            case LeaveTable leave -> withTable(connection, leave.cmdId(), leave.tableId(), table -> table.tell(
+                    new TableMessage.Leave(leave.cmdId(), token, TableViews.seat(leave.seat()), sink)));
             case PlaceBid bid -> play(connection, bid, new Action.PlaceBid(TableViews.seat(bid.seat()), bid.value(),
                     TableViews.suit(bid.trump())));
             case Messages.Pass pass -> play(connection, pass, new Action.Pass(TableViews.seat(pass.seat())));
-            case PlayCard card -> play(connection, card,
-                    new Action.PlayCard(TableViews.seat(card.seat()), Card.parse(card.card())));
+            case DoubleBid d -> play(connection, d, new Action.Double(TableViews.seat(d.seat())));
+            case RedoubleBid r -> play(connection, r, new Action.Redouble(TableViews.seat(r.seat())));
+            case PlayCard card -> play(connection, card, new Action.PlayCard(TableViews.seat(card.seat()),
+                    Card.parse(card.card()), card.declaration() == null ? Declaration.NONE
+                            : Declaration.valueOf(card.declaration().name())));
         }
     }
 
@@ -308,6 +328,18 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         public void rejected(String cmdId, String code) {
             send(connection, new Rejected(cmdId, code));
         }
+
+        @Override
+        public void watchRefused(String tableId, String cmdId, String code) {
+            connection.forget(tableId); // the table does not keep this watch: the next one is told again
+            send(connection, new Rejected(cmdId, code));
+        }
+
+        @Override
+        public void exit(String tableId, String reason) {
+            connection.forget(tableId);
+            send(connection, new TableExit(tableId, ExitReason.valueOf(reason)));
+        }
     }
 
     /**
@@ -347,10 +379,6 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             return token;
         }
 
-        /**
-         * Watches {@code table} instead of any other one. Told under the lock, so an {@code Unwatch} from
-         * {@link #closed()} can never overtake this {@code Watch}.
-         */
         /** {@link #watch}, unless {@code table} is already the watched one (which would send a needless view). */
         synchronized void watchIfNotWatching(TableActor table, TableMessage.Watch watch) {
             if (watched != table) {
@@ -358,6 +386,10 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             }
         }
 
+        /**
+         * Watches {@code table} instead of any other one. Told under the lock, so an {@code Unwatch} from
+         * {@link #closed()} can never overtake this {@code Watch}.
+         */
         synchronized void watch(TableActor table, TableMessage.Watch watch) {
             if (gone) {
                 return;
@@ -367,6 +399,16 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             }
             watched = table;
             table.tell(watch);
+        }
+
+        /**
+         * The table {@code tableId} let this connection go, or refused its watch: it watches nothing any more, if that
+         * was its table. Matched by id, so a late answer of a table it no longer watches leaves the current one.
+         */
+        synchronized void forget(String tableId) {
+            if (watched != null && watched.tableId().equals(tableId)) {
+                watched = null;
+            }
         }
 
         /** Returns {@code false} if the connection is already gone, so the welcome must not be sent. */

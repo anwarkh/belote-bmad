@@ -166,6 +166,22 @@ input {
   color: #444;
 }
 
+/* Prêt and « Quitter la table » on one's own seat: they wrap below the name at 360 px rather than overflow. */
+.seat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+  margin-left: auto;
+}
+
+.notice {
+  margin: 0;
+  padding: 0.5rem;
+  border-left: 4px solid var(--accent);
+  background: #fff7d6;
+  font-weight: 600;
+}
+
 /* --- game ------------------------------------------------------------------------------------------- */
 
 .game {
@@ -327,6 +343,29 @@ input {
 
 .game-info .suit-black {
   color: var(--paper);
+}
+
+.level {
+  font-weight: 700;
+}
+
+.declaration-mark {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.declare-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.declare-button {
+  flex: 1 1 auto;
+  max-width: 100%;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 /* Eight cards always fit: eight equal columns of the available width. */

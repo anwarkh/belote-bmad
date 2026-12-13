@@ -1,8 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { commandFor } from '../actionCommand';
 import { connection } from '../connection';
 import {
   actionText,
   bidValueLabel,
+  cardName,
+  DECLARATION_TEXT,
+  declarationButtonText,
+  declarationMark,
+  levelText,
   lineText,
   SEAT_NAMES,
   SUIT_NAMES,
@@ -65,7 +71,8 @@ type GameScreenProps = {
 
 /**
  * One seat's game. Every button is one entry of `legalActions` (AD-2): the client computes no legality, it only
- * groups the legal bids by trump.
+ * groups the legal bids by trump. A card that may be declared is offered twice: the card itself plays it plain, a
+ * separate button above the hand plays it with its declaration.
  */
 export function GameScreen({ view, seat, game, error, onAction }: GameScreenProps) {
   const pseudo = (s: Seat) => view.seats.find((info) => info.seat === s)?.pseudo ?? SEAT_NAMES[s];
@@ -77,21 +84,15 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
 
   function send(action: LegalAction) {
     onAction();
-    const base = { tableId: view.tableId, seat };
-    switch (action.kind) {
-      case 'pass':
-        connection.send({ type: 'pass', ...base });
-        return;
-      case 'bid':
-        connection.send({ type: 'placeBid', ...base, value: action.value, trump: action.trump });
-        return;
-      case 'playCard':
-        connection.send({ type: 'playCard', ...base, card: action.card });
-        return;
-    }
+    connection.send(commandFor(action, view.tableId, seat));
   }
 
-  const playable = new Set(game.legalActions.flatMap((a) => (a.kind === 'playCard' ? [a.card] : [])));
+  const playable = new Set(
+    game.legalActions.flatMap((a) => (a.kind === 'playCard' && a.declaration === undefined ? [a.card] : [])),
+  );
+  const declaring = game.legalActions.flatMap((a) =>
+    a.kind === 'playCard' && a.declaration !== undefined ? [{ ...a, declaration: a.declaration }] : [],
+  );
   // The trick in progress; with none, the last complete trick, which the eighth is during the trick pause.
   const shownTrick =
     game.currentTrick ?? (game.phase === 'PLAYING' || game.pause === 'trick' ? game.recent.lastTrick : undefined);
@@ -106,7 +107,9 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
           {game.contract ? (
             <>
               Contrat : <strong>{bidValueLabel(game.contract.value)}</strong>{' '}
-              <Trump suit={game.contract.trump} /> par {pseudo(game.contract.taker)}
+              <Trump suit={game.contract.trump} />
+              {game.contract.level !== 'SIMPLE' && <strong className="level"> {levelText(game.contract.level)}</strong>}{' '}
+              par {pseudo(game.contract.taker)}
             </>
           ) : (
             'Enchères'
@@ -183,6 +186,22 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
       {game.phase === 'BIDDING' && myTurn && <BidPanel legal={game.legalActions} onSend={send} />}
       {game.recent.dealResult && (game.pause === 'dealScore' || over) && <DealScore game={game} pseudo={pseudo} />}
 
+      {declaring.length > 0 && (
+        <div className="declare-row" role="group" aria-label="Annonces">
+          {declaring.map((action) => (
+            <button
+              key={`${action.card}-${action.declaration}`}
+              type="button"
+              className="declare-button"
+              aria-label={`${DECLARATION_TEXT[action.declaration]} : jouer ${cardName(action.card)}`}
+              onClick={() => send(action)}
+            >
+              {declarationButtonText(action.card, action.declaration)}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="hand" aria-label="Votre main">
         {sortHand(game.hand).map((card) => (
           <Card
@@ -230,11 +249,13 @@ type SeatSpotProps = {
 function SeatSpot({ className, name, seat, game, trick, seconds }: SeatSpotProps) {
   const card = trick?.plays.find((play) => play.seat === seat)?.card;
   const toAct = game.toAct.includes(seat);
+  const mark = declarationMark(seat, game.declarations);
   return (
     <div className={`spot ${className}${toAct ? ' spot-active' : ''}`}>
       <span className="spot-name">
         {name}
         {game.dealer === seat && <span className="badge"> donneur</span>}
+        {mark && <span className="declaration-mark"> {mark}</span>}
       </span>
       {toAct && seconds !== undefined && (
         <span className={`spot-timer${seconds <= 5 ? ' spot-timer-low' : ''}`} role="timer" aria-label={seconds <= 1 ? `${seconds} seconde restante` : `${seconds} secondes restantes`}>
@@ -255,25 +276,40 @@ function Bids({ game }: { game: Game }) {
           {SEAT_NAMES[bid.seat]} : {bidValueLabel(bid.value)} <Trump suit={bid.trump} />
         </li>
       ))}
+      {game.doubler && <li className="level">contré par {SEAT_NAMES[game.doubler]}</li>}
     </ol>
   );
 }
 
-/** Pass, then the legal bids grouped by trump: pick a trump, then a value. */
+/** Pass, double and redouble, then the legal bids grouped by trump: pick a trump, then a value. */
 function BidPanel({ legal, onSend }: { legal: LegalAction[]; onSend: (action: LegalAction) => void }) {
   const bids = legal.flatMap((a) => (a.kind === 'bid' ? [a] : []));
   const trumps = SUITS.filter((s) => bids.some((b) => b.trump === s));
   const [chosen, setChosen] = useState<Suit | null>(null);
   const trump = chosen !== null && trumps.includes(chosen) ? chosen : null;
   const pass = legal.find((a) => a.kind === 'pass');
+  const double = legal.find((a) => a.kind === 'double');
+  const redouble = legal.find((a) => a.kind === 'redouble');
 
   return (
     <div className="bid-panel">
-      {pass && (
-        <button type="button" onClick={() => onSend(pass)}>
-          Passer
-        </button>
-      )}
+      <div className="bid-row">
+        {pass && (
+          <button type="button" onClick={() => onSend(pass)}>
+            Passer
+          </button>
+        )}
+        {double && (
+          <button type="button" onClick={() => onSend(double)}>
+            Contrer
+          </button>
+        )}
+        {redouble && (
+          <button type="button" onClick={() => onSend(redouble)}>
+            Surcontrer
+          </button>
+        )}
+      </div>
       {trumps.length > 0 && (
         <div className="bid-row" role="group" aria-label="Atout">
           {trumps.map((s) => (

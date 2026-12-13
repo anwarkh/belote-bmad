@@ -35,10 +35,16 @@ public final class Messages {
             @JsonSubTypes.Type(PlaceBid.class),
             @JsonSubTypes.Type(Pass.class),
             @JsonSubTypes.Type(PlayCard.class),
-            @JsonSubTypes.Type(TableView.class)
+            @JsonSubTypes.Type(DoubleBid.class),
+            @JsonSubTypes.Type(RedoubleBid.class),
+            @JsonSubTypes.Type(ChangeSeat.class),
+            @JsonSubTypes.Type(LeaveTable.class),
+            @JsonSubTypes.Type(TableView.class),
+            @JsonSubTypes.Type(TableExit.class)
     })
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public sealed interface Message permits Hello, Welcome, Ping, Rejected, Command, TableCreated, TableView {
+    public sealed interface Message permits Hello, Welcome, Ping, Rejected, Command, TableCreated, TableView,
+            TableExit {
     }
 
     /** A client command (AD-6): it carries a client-chosen {@code cmdId}, echoed by its {@code rejected}. */
@@ -47,7 +53,8 @@ public final class Messages {
     }
 
     /** A command addressed to one seat of one table (AD-13). */
-    public sealed interface SeatCommand extends Command permits TakeSeat, SetReady, PlaceBid, Pass, PlayCard {
+    public sealed interface SeatCommand extends Command permits TakeSeat, SetReady, PlaceBid, Pass, PlayCard, DoubleBid,
+            RedoubleBid, ChangeSeat, LeaveTable {
         String tableId();
 
         Seat seat();
@@ -108,9 +115,41 @@ public final class Messages {
     public record Pass(String cmdId, String tableId, Seat seat) implements SeatCommand {
     }
 
-    /** Client to server: play {@code card}, a card code such as {@code JH}, without declaring anything. */
+    /**
+     * Client to server: play {@code card}, a card code such as {@code JH}, declaring {@code declaration} with it
+     * (belote or rebelote, FR-11); {@code declaration} absent plays the card without declaring anything.
+     */
     @JsonTypeName("playCard")
-    public record PlayCard(String cmdId, String tableId, Seat seat, String card) implements SeatCommand {
+    public record PlayCard(String cmdId, String tableId, Seat seat, String card,
+            TableViews.DeclarationKind declaration) implements SeatCommand {
+    }
+
+    /** Client to server: double the last bid (FR-5). Named so as not to clash with {@link java.lang.Double}. */
+    @JsonTypeName("double")
+    public record DoubleBid(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server: redouble a doubled bid, which closes bidding (FR-5, FR-6). */
+    @JsonTypeName("redouble")
+    public record RedoubleBid(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Client to server, before the game: move from {@code seat} to the free seat {@code to}, not ready. */
+    @JsonTypeName("changeSeat")
+    public record ChangeSeat(String cmdId, String tableId, Seat seat, Seat to) implements SeatCommand {
+    }
+
+    /** Client to server, before the game: leave the table, freeing {@code seat}. */
+    @JsonTypeName("leaveTable")
+    public record LeaveTable(String cmdId, String tableId, Seat seat) implements SeatCommand {
+    }
+
+    /** Why a connection is no longer at a table: its session left, the table closed, or it cancelled the game. */
+    public enum ExitReason { LEFT, CLOSED, CANCELLED }
+
+    /** Server to client: this connection is no longer at {@code tableId} and no longer follows it. */
+    @JsonTypeName("tableExit")
+    public record TableExit(String tableId, ExitReason reason) implements Message {
     }
 
     /**

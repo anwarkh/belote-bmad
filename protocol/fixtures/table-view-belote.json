@@ -1,0 +1,51 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 15,
+  "seat": "S",
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "pseudo": "Lou", "ready": true },
+    { "seat": "S", "pseudo": "Dominique", "ready": true },
+    { "seat": "W", "pseudo": "Sacha", "ready": true }
+  ],
+  "game": {
+    "hand": ["QH", "JH", "9H", "AD", "TD", "8C", "7C"],
+    "phase": "PLAYING",
+    "dealer": "S",
+    "toAct": ["S"],
+    "turnRemainingMs": { "S": 15000 },
+    "bids": [{ "seat": "S", "value": 160, "trump": "H" }],
+    "doubler": "W",
+    "contract": { "taker": "S", "value": 160, "trump": "H", "level": "REDOUBLED" },
+    "recent": {
+      "lastTrick": {
+        "leader": "W",
+        "plays": [
+          { "seat": "W", "card": "AS" },
+          { "seat": "N", "card": "8S" },
+          { "seat": "E", "card": "9S" },
+          { "seat": "S", "card": "KH" }
+        ]
+      },
+      "lastMove": {
+        "seat": "S",
+        "action": { "kind": "playCard", "card": "KH", "declaration": "BELOTE" },
+        "auto": false
+      },
+      "belote": { "seat": "S", "declaration": "BELOTE" }
+    },
+    "declarations": [{ "seat": "S", "declaration": "BELOTE" }],
+    "score": { "ns": 0, "ew": 0 },
+    "legalActions": [
+      { "kind": "playCard", "card": "QH" },
+      { "kind": "playCard", "card": "QH", "declaration": "REBELOTE" },
+      { "kind": "playCard", "card": "JH" },
+      { "kind": "playCard", "card": "9H" },
+      { "kind": "playCard", "card": "AD" },
+      { "kind": "playCard", "card": "TD" },
+      { "kind": "playCard", "card": "8C" },
+      { "kind": "playCard", "card": "7C" }
+    ]
+  }
+}

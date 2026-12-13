@@ -36,6 +36,7 @@
         "ew": { "cardPoints": 64, "rounded": 60, "belote": 0, "points": 60 }
       }
     },
+    "declarations": [],
     "score": { "ns": 100, "ew": 60 },
     "legalActions": []
   }

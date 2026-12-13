@@ -12,9 +12,7 @@ import java.net.http.WebSocket;
 import java.net.http.WebSocketHandshakeException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -288,10 +286,15 @@ class GameWebSocketTest {
             player.send(command("open-table.json", tableId, null));
             JsonNode view = player.next();
             assertThat(view.get("type").asString()).isEqualTo("tableView");
-            assertThat(view.has("seat")).isFalse();
+            // The creator is seated at N from birth (entry 6); the others watch.
+            if (player == creator) {
+                assertThat(view.get("seat").asString()).isEqualTo("N");
+            } else {
+                assertThat(view.has("seat")).isFalse();
+            }
             assertThat(view.has("game")).isFalse();
         }
-        for (int i = 0; i < 4; i++) {
+        for (int i = 1; i < 4; i++) {
             players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
             List<JsonNode> views = nextViews(players);
             assertThat(views.get(i).get("seat").asString()).isEqualTo(seats.get(i));
@@ -312,6 +315,10 @@ class GameWebSocketTest {
         assertThat(dealt).as("four disjoint hands of 8").hasSize(32);
 
         boolean bidPlaced = false;
+        boolean doubled = false;
+        boolean redoubled = false;
+        int declared = 0;
+        boolean declarationRefused = false;
         int moves = 0;
         int autoMoves = 0;
         while (!"DEAL_OVER".equals(views.getFirst().get("game").get("phase").asString())) {
@@ -323,8 +330,9 @@ class GameWebSocketTest {
             }
             int actor = seats.indexOf(toAct);
             JsonNode legal = views.get(actor).get("game").get("legalActions");
-            if (legal.size() == 1 && awaitForcedMove(players, actor, views.get(actor).get("game"))) {
-                // A single legal action is played by the table at once (FR-20): take its views as they come.
+            if (legal.size() == 1) {
+                // A single legal action is played by the table at once (FR-20): take its views as they come. A lone
+                // trump king or queen that may be declared comes twice, plain and declared, so it is never single.
                 views = nextViews(players);
                 for (JsonNode view : views) {
                     JsonNode last = view.get("game").get("recent").get("lastMove");
@@ -334,18 +342,28 @@ class GameWebSocketTest {
                 autoMoves++;
                 continue;
             }
+            // The first bid is doubled, then redoubled, all over the wire; a card offered declared is played declared.
             JsonNode action = null;
             for (JsonNode candidate : legal) {
                 String kind = candidate.get("kind").asString();
-                if (kind.equals("playCard") || kind.equals(bidPlaced ? "pass" : "bid")) {
+                if (kind.equals("double") || kind.equals("redouble") || candidate.has("declaration")) {
                     action = candidate;
                     break;
                 }
             }
+            for (JsonNode candidate : legal) {
+                String kind = candidate.get("kind").asString();
+                if (action == null && (kind.equals("playCard") || kind.equals(bidPlaced ? "pass" : "bid"))) {
+                    action = candidate;
+                }
+            }
             assertThat(action).as("an action among %s", legal).isNotNull();
-            ObjectNode play = (ObjectNode) MAPPER.readTree(switch (action.get("kind").asString()) {
+            String kind = action.get("kind").asString();
+            ObjectNode play = (ObjectNode) MAPPER.readTree(switch (kind) {
                 case "bid" -> fixture("place-bid.json");
                 case "pass" -> fixture("pass.json");
+                case "double" -> fixture("double.json");
+                case "redouble" -> fixture("redouble.json");
                 default -> fixture("play-card.json");
             });
             play.put("tableId", tableId).put("seat", seats.get(actor)).put("cmdId", "m-" + moves);
@@ -354,13 +372,46 @@ class GameWebSocketTest {
             }
             if (action.has("card")) {
                 play.put("card", action.get("card").asString());
+                if (!declarationRefused) {
+                    assertDeclarationRefusals(players.get(actor), play, legal);
+                    declarationRefused = true;
+                }
+                if (action.has("declaration")) {
+                    play.put("declaration", action.get("declaration").asString());
+                }
             }
-            bidPlaced |= action.get("kind").asString().equals("bid");
+            bidPlaced |= kind.equals("bid");
             players.get(actor).send(MAPPER.writeValueAsString(play));
             views = nextViews(players);
-            assertThat(views.getFirst().get("game").get("recent").get("lastMove").get("auto").asBoolean()).isFalse();
+            JsonNode lastMove = views.getFirst().get("game").get("recent").get("lastMove");
+            assertThat(lastMove.get("auto").asBoolean()).isFalse();
+            assertThat(lastMove.get("action")).as("the move the server applied").isEqualTo(action);
+            for (JsonNode view : views) {
+                JsonNode game = view.get("game");
+                if (kind.equals("double")) {
+                    assertThat(game.get("doubler").asString()).isEqualTo(toAct);
+                    assertThat(game.get("toAct").size()).as("both doubled seats").isEqualTo(2);
+                } else if (kind.equals("redouble")) {
+                    assertThat(game.get("phase").asString()).as("a redouble ends the bidding").isEqualTo("PLAYING");
+                    assertThat(game.get("contract").get("level").asString()).isEqualTo("REDOUBLED");
+                } else if (action.has("declaration")) {
+                    JsonNode last = game.get("declarations").get(declared);
+                    assertThat(last.get("seat").asString()).isEqualTo(toAct);
+                    assertThat(last.get("declaration")).isEqualTo(action.get("declaration"));
+                }
+            }
+            doubled |= kind.equals("double");
+            redoubled |= kind.equals("redouble");
+            declared += action.has("declaration") ? 1 : 0;
         }
 
+        assertThat(declarationRefused).isTrue();
+        assertThat(doubled).as("the first bid doubled over the wire").isTrue();
+        assertThat(redoubled).as("then redoubled over the wire").isTrue();
+        // A declared card depends on the deal (a trump king and queen in one hand); when there was one, it was checked.
+        for (JsonNode view : views) {
+            assertThat(view.get("game").get("declarations").size()).isEqualTo(declared);
+        }
         assertThat(autoMoves).as("at least the last trick goes out on its own").isGreaterThanOrEqualTo(3);
         JsonNode score = views.getFirst().get("game").get("score");
         String dealer = views.getFirst().get("game").get("dealer").asString();
@@ -397,6 +448,107 @@ class GameWebSocketTest {
     }
 
     @Test
+    void playersChangeSeatAndLeaveAndTheLastOneClosesTheTable() throws Exception {
+        List<Client> players = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Client player = connect();
+            player.send(hello("hello.json", uniquePseudo()));
+            assertThat(player.next().get("type").asString()).isEqualTo("welcome");
+            players.add(player);
+        }
+        Client creator = players.get(0);
+        Client mover = players.get(1);
+        Client watcher = players.get(2);
+        creator.send(command("create-table.json", null, null));
+        String tableId = creator.next().get("tableId").asString();
+        for (Client player : players) {
+            player.send(command("open-table.json", tableId, null));
+            player.next();
+        }
+        mover.send(command("take-seat.json", tableId, "S"));
+        nextViews(players);
+        mover.send(command("set-ready.json", tableId, "S"));
+        nextViews(players);
+
+        // A seated creator cannot create another table.
+        creator.send(command("create-table.json", null, null));
+        assertThat(creator.next()).isEqualTo(rejected("rejected-already-seated.json", "c-1"));
+
+        ObjectNode change = (ObjectNode) MAPPER.readTree(command("change-seat.json", tableId, "S"));
+        change.put("to", "E");
+        mover.send(MAPPER.writeValueAsString(change));
+        List<JsonNode> views = nextViews(players);
+        assertThat(views.get(1).get("seat").asString()).isEqualTo("E");
+        JsonNode east = views.get(2).get("seats").get(1);
+        assertThat(east.get("ready").asBoolean()).as("a move clears Prêt").isFalse();
+        assertThat(views.get(2).get("seats").get(2).has("pseudo")).isFalse();
+        mover.send(MAPPER.writeValueAsString(change.put("cmdId", "c-9").put("seat", "E").put("to", "N")));
+        assertThat(mover.next()).isEqualTo(rejected("rejected-seat-taken.json", "c-9"));
+
+        mover.send(command("leave-table.json", tableId, "E"));
+        assertThat(mover.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-left.json")))
+                .put("tableId", tableId));
+        assertThat(nextViews(List.of(creator, watcher)).getFirst().get("seats").get(1).has("pseudo")).isFalse();
+
+        creator.send(command("leave-table.json", tableId, "N"));
+        assertThat(creator.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-left.json")))
+                .put("tableId", tableId));
+        assertThat(watcher.next()).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("table-exit-closed.json")))
+                .put("tableId", tableId));
+
+        // Reopening the link is refused: by the registry once the lobby removed the table, by the closed table before.
+        watcher.send(command("open-table.json", tableId, null));
+        assertThat(watcher.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-2"));
+        // The leavers are free again.
+        mover.send(command("create-table.json", null, null));
+        assertThat(mover.next().get("type").asString()).isEqualTo("tableCreated");
+    }
+
+    @Test
+    void aFifthSessionOpeningAFullTableIsRefused() throws Exception {
+        List<Client> players = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            Client player = connect();
+            player.send(hello("hello.json", uniquePseudo()));
+            player.next();
+            players.add(player);
+        }
+        players.getFirst().send(command("create-table.json", null, null));
+        String tableId = players.getFirst().next().get("tableId").asString();
+        List<String> seats = List.of("N", "E", "S", "W");
+        // The creator, seated at N, does not open the table yet: it gets no view until it does.
+        for (int i = 1; i < 4; i++) {
+            players.get(i).send(command("open-table.json", tableId, null));
+            players.get(i).next();
+            players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
+            assertThat(players.get(i).next().get("seat").asString()).isEqualTo(seats.get(i));
+        }
+
+        players.get(4).send(command("open-table.json", tableId, null));
+        assertThat(players.get(4).next()).isEqualTo(rejected("rejected-table-full.json", "c-2"));
+        players.getFirst().send(command("open-table.json", tableId, null));
+        assertThat(players.getFirst().next().get("seat").asString()).as("one's own full table").isEqualTo("N");
+
+        // Once W leaves, the refused connection sits there: its takeSeat watches the table again and gets its views.
+        players.get(3).send(command("leave-table.json", tableId, "W"));
+        assertThat(players.get(3).next().get("type").asString()).isEqualTo("tableExit");
+        players.get(4).send(command("take-seat.json", tableId, "W"));
+        assertThat(players.get(4).next().has("seat")).as("the watcher view of its new watch").isFalse();
+        assertThat(players.get(4).next().get("seat").asString()).isEqualTo("W");
+
+        // A leaver's connection forgot the table on its exit: taking a seat there again watches it anew.
+        players.get(2).send(command("leave-table.json", tableId, "S"));
+        JsonNode exit = players.get(2).next();
+        while (exit.get("type").asString().equals("tableView")) {
+            exit = players.get(2).next(); // the views of W leaving and of the fifth sitting come first
+        }
+        assertThat(exit.get("type").asString()).isEqualTo("tableExit");
+        players.get(2).send(command("take-seat.json", tableId, "S"));
+        assertThat(players.get(2).next().has("seat")).as("the watcher view of its new watch").isFalse();
+        assertThat(players.get(2).next().get("seat").asString()).isEqualTo("S");
+    }
+
+    @Test
     void tableCommandsNeedAWelcomeAndAKnownTable() throws Exception {
         Client client = connect();
         client.send(command("open-table.json", "nope", null));
@@ -410,30 +562,41 @@ class GameWebSocketTest {
         assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-4"));
         client.send("{\"type\":\"playCard\",\"cmdId\":\"x\",\"tableId\":\"t\",\"seat\":\"S\",\"card\":\"ZZ\"}");
         assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+        client.send(command("play-card-belote.json", "nope", null).replace("BELOTE", "FOO"));
+        assertThat(client.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
+        client.send(command("play-card-belote.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-10"));
+        client.send(command("double.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-8"));
+        client.send(command("redouble.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-9"));
+        client.send(command("leave-table.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-5"));
+        client.send(command("change-seat.json", "nope", null));
+        assertThat(client.next()).isEqualTo(rejected("rejected-unknown-table.json", "c-4"));
+        client.send(command("change-seat.json", "nope", null).replace(",\"to\":\"E\"", ""));
+        assertThat(client.next()).as("changeSeat without to").isEqualTo(MAPPER.readTree(fixture("rejected.json")));
     }
 
     /**
-     * Whether the table is about to play the single legal action of {@code actor} by itself. The wire leaves the
-     * belote declaration out of {@code legalActions}, so a lone trump king or queen may be the belote exception, which
-     * is not forced (FR-20): then the forced move's view is awaited up to 5 s, and put back if it comes. Any other
-     * single action is forced.
+     * Retro A8: the legal card {@code play} sent with a declaration not offered with it is refused
+     * {@code ILLEGAL_DECLARATION}, with its {@code cmdId}; an unknown declaration is {@code BAD_MESSAGE}, without one.
+     * Neither changes anything: no view follows.
      */
-    private static boolean awaitForcedMove(List<Client> players, int actor, JsonNode game)
-            throws InterruptedException {
-        JsonNode only = game.get("legalActions").get(0);
-        boolean trumpKingOrQueen = only.get("kind").asString().equals("playCard")
-                && "KQ".indexOf(only.get("card").asString().charAt(0)) >= 0
-                && only.get("card").asString().substring(1).equals(game.get("contract").get("trump").asString());
-        if (!trumpKingOrQueen) {
-            return true;
+    private static void assertDeclarationRefusals(Client player, ObjectNode play, JsonNode legal) throws Exception {
+        String card = play.get("card").asString();
+        String declaration = "BELOTE";
+        for (JsonNode candidate : legal) {
+            if (candidate.has("card") && candidate.get("card").asString().equals(card)
+                    && "BELOTE".equals(candidate.path("declaration").asString(null))) {
+                declaration = "REBELOTE";
+            }
         }
-        Client client = players.get(actor);
-        JsonNode next = client.next(5_000);
-        if (next == null) {
-            return false;
-        }
-        client.pushBack(next);
-        return true;
+        ObjectNode declared = play.deepCopy().put("declaration", declaration).put("cmdId", "d-1");
+        player.send(MAPPER.writeValueAsString(declared));
+        assertThat(player.next()).isEqualTo(rejected("rejected-illegal-declaration.json", "d-1"));
+        player.send(MAPPER.writeValueAsString(play.deepCopy().put("declaration", "FOO").put("cmdId", "d-2")));
+        assertThat(player.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
     }
 
     /** The next tableView of each client, in order; none may leak another hand or a seed (AD-6). */
@@ -584,8 +747,6 @@ class GameWebSocketTest {
             session.sendMessage(new TextMessage(json));
         }
 
-        private final Deque<JsonNode> pushedBack = new ArrayDeque<>();
-
         JsonNode next() throws InterruptedException {
             JsonNode node = next(5_000);
             assertThat(node).as("server reply").isNotNull();
@@ -594,9 +755,6 @@ class GameWebSocketTest {
 
         /** The next message other than a ping within {@code timeoutMs}, or {@code null}. */
         JsonNode next(long timeoutMs) throws InterruptedException {
-            if (!pushedBack.isEmpty()) {
-                return pushedBack.pop();
-            }
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
             while (true) {
                 String payload = received.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
@@ -608,10 +766,6 @@ class GameWebSocketTest {
                     return node;
                 }
             }
-        }
-
-        void pushBack(JsonNode node) {
-            pushedBack.push(node);
         }
     }
 }

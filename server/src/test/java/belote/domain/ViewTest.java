@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 
 import belote.domain.Action.Pass;
 import belote.domain.Action.PlaceBid;
+import belote.domain.Action.PlayCard;
 import belote.domain.Decision.Accepted;
 
 /** AD-6: a view holds its own hand and the public state only. */
@@ -55,6 +56,35 @@ class ViewTest {
         assertThat(view.contract()).contains(new Contract(Seat.W, 130, Suit.CLUBS, Contract.Level.SIMPLE));
         assertThat(view.phase()).isEqualTo(Phase.PLAYING);
         assertThat(view.legalActions()).isEmpty();
+    }
+
+    /**
+     * Retro A12: {@code recent.belote} holds only the last declaration, so every seat's view carries every declaration
+     * of the deal, in order. Trump hearts, dealer N: W holds the spades, S the hearts, E the diamonds, N the clubs.
+     */
+    @Test
+    void everySeatSeesEveryDeclarationOfTheDealInOrder() {
+        GameState state = GameStates.bidding().dealer(Seat.N).contract(Seat.S, 100, Suit.HEARTS).trick(Seat.W, "7S")
+                .build();
+        for (Seat seat : Seat.values()) {
+            assertThat(Engine.viewFor(state, seat).declarations()).isEmpty();
+        }
+        state = accept(state, new PlayCard(Seat.S, Card.parse("KH"), Declaration.BELOTE));
+        state = accept(state, new PlayCard(Seat.E, Card.parse("7D")));
+        state = accept(state, new PlayCard(Seat.N, Card.parse("7C"))); // S won with the trump king, leads
+        state = accept(state, new PlayCard(Seat.S, Card.parse("QH"), Declaration.REBELOTE));
+
+        for (Seat seat : Seat.values()) {
+            PlayerView view = Engine.viewFor(state, seat);
+            assertThat(view.declarations()).containsExactly(new Recent.Declared(Seat.S, Declaration.BELOTE),
+                    new Recent.Declared(Seat.S, Declaration.REBELOTE));
+            assertThat(view.recent().belote()).contains(new Recent.Declared(Seat.S, Declaration.REBELOTE));
+            assertThat(view.hand()).isEqualTo(state.hand(seat));
+        }
+    }
+
+    private static GameState accept(GameState state, Action action) {
+        return ((Accepted) Engine.decide(state, action, rngOf(state))).state();
     }
 
     @Test

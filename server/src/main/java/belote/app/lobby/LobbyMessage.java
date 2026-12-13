@@ -46,7 +46,10 @@ public sealed interface LobbyMessage {
         }
     }
 
-    /** Session {@code sessionToken} creates a table (AD-8): the lobby starts its actor and publishes it. */
+    /**
+     * Session {@code sessionToken} creates a table (AD-8) and sits at N: the lobby starts its actor and publishes it.
+     * A session already seated or reserved at a table is refused {@code ALREADY_SEATED}.
+     */
     record CreateTable(String cmdId, String sessionToken, CreateTableReply reply) implements LobbyMessage {
 
         public CreateTable {
@@ -73,11 +76,22 @@ public sealed interface LobbyMessage {
         }
     }
 
-    /** Sent by a table that refused a {@link TakeSeat}: the lobby releases the session's reservation. */
+    /**
+     * Sent by a table that refused a {@link TakeSeat}, or whose seated session left before the game: the lobby
+     * releases the session, which may then sit at another table.
+     */
     record SeatReleased(String sessionToken, String tableId) implements LobbyMessage {
 
         public SeatReleased {
             Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(tableId, "tableId");
+        }
+    }
+
+    /** Sent by a table whose last seated player left: the lobby removes it from the registry and stops its actor. */
+    record TableClosed(String tableId) implements LobbyMessage {
+
+        public TableClosed {
             Objects.requireNonNull(tableId, "tableId");
         }
     }

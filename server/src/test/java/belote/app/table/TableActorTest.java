@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -24,8 +25,10 @@ import belote.app.ManualClock;
 import belote.app.ManualScheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
+import belote.app.table.TableMessage.ChangeSeat;
 import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
+import belote.app.table.TableMessage.Leave;
 import belote.app.table.TableMessage.Play;
 import belote.app.table.TableMessage.SetReady;
 import belote.app.table.TableMessage.TakeSeat;
@@ -59,6 +62,19 @@ class TableActorTest {
     private static final long SCORE_PAUSE = Timing.DEAL_SCORE_DISPLAY_MS;
 
     private final AtomicInteger refusals = new AtomicInteger();
+    /** What the table told the lobby: {@code seatLeft:<token>} and {@code closed}, in order. */
+    private final BlockingQueue<String> lobbyEvents = new LinkedBlockingQueue<>();
+    private final TableEvents events = new TableEvents() {
+        @Override
+        public void seatLeft(String sessionToken) {
+            lobbyEvents.add("seatLeft:" + sessionToken);
+        }
+
+        @Override
+        public void closed() {
+            lobbyEvents.add("closed");
+        }
+    };
     private final AtomicInteger seedDraws = new AtomicInteger();
     private final ManualClock clock = new ManualClock();
     private final ManualScheduler scheduler = new ManualScheduler(clock);
@@ -68,7 +84,7 @@ class TableActorTest {
 
     @BeforeEach
     void start() {
-        table = new TableActor("t-1", () -> {
+        table = new TableActor("t-1", events, () -> {
             seedDraws.incrementAndGet();
             return seed;
         }, clock, scheduler);
@@ -153,9 +169,10 @@ class TableActorTest {
 
     @Test
     void theFourthReadySeatStartsTheGameAndEachSeatSeesOnlyItsOwnHand() throws Exception {
-        Map<Seat, Recorder> seats = seatFour();
+        // A watcher follows before the seats fill: a full table refuses a new one (TABLE_FULL).
         Recorder watcher = watch("conn-w", "token-w");
-        watcher.nextView();
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
 
         Map<Seat, TableView> views = readyAll(seats);
         TableView watcherView = watcher.nextViews(4);
@@ -194,9 +211,10 @@ class TableActorTest {
 
     @Test
     void aWholeDealIsPlayedThroughTheActorUntilTheTrickPause() throws Exception {
-        Map<Seat, Recorder> seats = seatFour();
+        // A watcher follows before the seats fill: a full table refuses a new one (TABLE_FULL).
         Recorder watcher = watch("conn-w", "token-w");
-        watcher.nextView();
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
         Map<Seat, TableView> views = readyAll(seats);
         watcher.nextViews(4);
         Map<Seat, List<Card>> dealt = new EnumMap<>(Seat.class);
@@ -582,7 +600,8 @@ class TableActorTest {
 
         // Hold the actor inside a Watch, so every message below is queued before the table's own ForcedPlays.
         CountDownLatch release = new CountDownLatch(1);
-        table.tell(new Watch("conn-block", "token-block", new TableViewSink() {
+        // The table is full: the blocking watcher is one of its seated sessions, so it is not refused TABLE_FULL.
+        table.tell(new Watch("conn-block", "w-block", token(Seat.N), new TableViewSink() {
             @Override
             public void view(TableView view) {
                 try {
@@ -594,6 +613,10 @@ class TableActorTest {
 
             @Override
             public void rejected(String cmdId, String code) {
+            }
+
+            @Override
+            public void exit(String tableId, String reason) {
             }
         }));
         table.tell(new Play("c-1", token(first), first, new Action.PlaceBid(first, Bid.CAPOT, Suit.HEARTS),
@@ -748,6 +771,38 @@ class TableActorTest {
     }
 
     @Test
+    void aDoubledThenRedoubledDealReachesTheRedoubledContractAndEverySeatSeesIt() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Seat taker = onlySeatToAct(views);
+        Seat doubler = taker.next();
+        table.tell(new Play("c-1", token(taker), taker, new Action.PlaceBid(taker, Bid.MIN_VALUE, Suit.HEARTS),
+                seats.get(taker)));
+        views = nextViews(seats);
+        assertThat(views.get(doubler).game().orElseThrow().legalActions()).contains(new Action.Double(doubler));
+        table.tell(new Play("c-2", token(doubler), doubler, new Action.Double(doubler), seats.get(doubler)));
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            assertThat(view.game().orElseThrow().doubler()).contains(doubler);
+        }
+        Seat redoubler = taker.partner();
+        assertThat(views.get(redoubler).game().orElseThrow().legalActions())
+                .containsExactly(new Action.Pass(redoubler), new Action.Redouble(redoubler));
+
+        table.tell(new Play("c-3", token(redoubler), redoubler, new Action.Redouble(redoubler),
+                seats.get(redoubler)));
+        views = nextViews(seats);
+        for (TableView view : views.values()) {
+            PlayerView game = view.game().orElseThrow();
+            assertThat(game.phase()).isEqualTo(Phase.PLAYING);
+            assertThat(game.contract()).contains(new Contract(taker, Bid.MIN_VALUE, Suit.HEARTS,
+                    Contract.Level.REDOUBLED));
+            assertThat(game.recent().lastMove()).contains(new Recent.Move(redoubler, new Action.Redouble(redoubler),
+                    false));
+        }
+    }
+
+    @Test
     void fourPassesByTimeoutRedealAndStartTheNewFirstSpeakersChrono() throws Exception {
         Map<Seat, Recorder> seats = seatFour();
         Map<Seat, TableView> views = readyAll(seats);
@@ -765,6 +820,105 @@ class TableActorTest {
         assertThat(game.hand()).hasSize(8);
         assertThat(game.toAct()).containsExactly(dealer.next().next());
         assertThat(views.get(Seat.N).turnRemainingMs()).isEqualTo(Map.of(dealer.next().next(), TURN));
+        assertThat(scheduler.pendingCount()).isEqualTo(1);
+    }
+
+    @Test
+    void aTableNobodyPlaysIsCancelledAtTheTwelfthTimeoutAndNotBefore() throws Exception {
+        Recorder watcher = watch("conn-w", "token-w");
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
+        Map<Seat, TableView> views = readyAll(seats);
+        watcher.nextViews(4);
+        Seat dealer = views.get(Seat.N).game().orElseThrow().dealer();
+
+        // Four passes by timeout redeal: every seat counts one more after each deal, 1 → 2 → 3.
+        for (int timeouts = 1; timeouts <= 11; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+            watcher.nextView();
+        }
+        PlayerView game = views.get(Seat.N).game().orElseThrow();
+        assertThat(game.phase()).isEqualTo(Phase.BIDDING);
+        assertThat(game.dealer()).as("the third deal dealt").isEqualTo(dealer.next().next());
+        assertThat(lobbyEvents).isEmpty();
+
+        scheduler.advance(TURN);
+
+        // The move that made the fourth seat absent is not shown: every connection goes home at once.
+        for (Recorder recorder : seats.values()) {
+            assertThat(recorder.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        }
+        assertThat(watcher.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        for (Seat seat : Seat.values()) {
+            assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:" + token(seat));
+        }
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+        assertThat(scheduler.pendingCount()).as("no timer left").isZero();
+
+        Recorder late = new Recorder();
+        table.tell(new Watch("conn-n2", "c-1", token(Seat.N), late));
+        assertThat(late.nextRejected()).isEqualTo("c-1:UNKNOWN_TABLE");
+        table.tell(new Play("c-2", token(Seat.N), Seat.N, new Action.Pass(Seat.N), late));
+        assertThat(late.nextRejected()).isEqualTo("c-2:UNKNOWN_TABLE");
+        assertNothingMore(watcher, late);
+        assertNothingMore(seats.values().toArray(Recorder[]::new));
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void aMoveOfThePlayerResetsItsCountAndDelaysTheCancellation() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        for (int timeouts = 1; timeouts <= 11; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+        }
+
+        // The last seat, at two, passes on its own: it counts zero, the three others three.
+        Seat last = onlySeatToAct(views);
+        Seat dealer = views.get(Seat.N).game().orElseThrow().dealer();
+        table.tell(new Play("c-1", token(last), last, new Action.Pass(last), seats.get(last)));
+        views = nextViews(seats);
+        assertThat(views.get(Seat.N).game().orElseThrow().dealer()).as("its pass redealt").isEqualTo(dealer.next());
+
+        // Two more deals of timeouts bring it to two; the first timeout of the deal after brings it to three.
+        for (int timeouts = 1; timeouts <= 8; timeouts++) {
+            scheduler.advance(TURN);
+            views = nextViews(seats);
+        }
+        assertThat(onlySeatToAct(views)).isEqualTo(last);
+        assertThat(lobbyEvents).isEmpty();
+
+        scheduler.advance(TURN);
+        for (Recorder recorder : seats.values()) {
+            assertThat(recorder.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CANCELLED");
+        }
+        for (Seat seat : Seat.values()) {
+            assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:" + token(seat));
+        }
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+    }
+
+    @Test
+    void threeAbsentSeatsDoNotCancelWhileTheFourthKeepsPlaying() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Seat player = Seat.N;
+
+        // Six deals of passes: the three others time out six times each, North passes on its own.
+        for (int moves = 0; moves < 24; moves++) {
+            Seat seat = onlySeatToAct(views);
+            if (seat == player) {
+                table.tell(new Play("p-" + moves, token(seat), seat, new Action.Pass(seat), seats.get(seat)));
+            } else {
+                scheduler.advance(TURN);
+            }
+            views = nextViews(seats);
+        }
+
+        assertThat(views.get(Seat.N).game().orElseThrow().phase()).isEqualTo(Phase.BIDDING);
+        assertThat(lobbyEvents).isEmpty();
         assertThat(scheduler.pendingCount()).isEqualTo(1);
     }
 
@@ -803,7 +957,8 @@ class TableActorTest {
 
     /**
      * One step of a game left to the table, as {@link TieFinder} replays it: a pause runs out, a forced move goes out,
-     * the first speaker of a deal bids its first legal bid by command, or the seat to act runs out of time.
+     * a seat moves by command ({@link #commandOf}), or the seat to act runs out of time. North keeps playing so the
+     * table, never left by all four, is not cancelled (FR-47).
      */
     private Map<Seat, TableView> tableStep(Map<Seat, Recorder> seats, Map<Seat, TableView> views)
             throws InterruptedException {
@@ -816,13 +971,29 @@ class TableActorTest {
             return nextViews(seats);
         }
         Seat seat = onlySeatToAct(views);
-        PlayerView game = views.get(seat).game().orElseThrow();
-        if (game.phase() == Phase.BIDDING && game.bids().isEmpty()) {
-            table.tell(new Play("bid-" + game.dealer(), token(seat), seat, firstBid(game), seats.get(seat)));
+        Optional<Action> command = commandOf(seat, views.get(seat).game().orElseThrow());
+        if (command.isPresent()) {
+            table.tell(new Play("step-" + views.get(seat).version(), token(seat), seat, command.get(),
+                    seats.get(seat)));
         } else {
             scheduler.advance(TURN);
         }
         return nextViews(seats);
+    }
+
+    /**
+     * The move {@code seat} makes by command in a game left to the table, if any: the first speaker of a deal bids its
+     * first legal bid; North passes the bidding otherwise and plays its first legal action. Every other move is a
+     * timeout.
+     */
+    private static Optional<Action> commandOf(Seat seat, PlayerView game) {
+        if (game.phase() == Phase.BIDDING && game.bids().isEmpty()) {
+            return Optional.of(firstBid(game));
+        }
+        if (seat != Seat.N) {
+            return Optional.empty();
+        }
+        return Optional.of(game.phase() == Phase.BIDDING ? new Action.Pass(seat) : game.legalActions().getFirst());
     }
 
     private static Action firstBid(PlayerView game) {
@@ -857,9 +1028,8 @@ class TableActorTest {
                 Optional<Seat> forced = Engine.forcedSeat(state);
                 Seat seat = state.toAct().iterator().next();
                 Action action = forced.isPresent() ? new Action.AutoPlay(forced.get(), Action.AutoPlay.Reason.FORCED)
-                        : state.phase() == Phase.BIDDING && state.bids().isEmpty()
-                                ? firstBid(Engine.viewFor(state, seat))
-                                : new Action.AutoPlay(seat, Action.AutoPlay.Reason.TIMEOUT);
+                        : commandOf(seat, Engine.viewFor(state, seat))
+                                .orElse(new Action.AutoPlay(seat, Action.AutoPlay.Reason.TIMEOUT));
                 Decision decision = Engine.decide(state, action, Rng.of(state.dealSeed(), state.rngCounter()));
                 state = ((Decision.Accepted) decision).state();
             }
@@ -955,6 +1125,194 @@ class TableActorTest {
         }
     }
 
+    @Test
+    void aCreatorIsSeatedAtNorthFromBirth() throws Exception {
+        TableActor created = new TableActor("t-2", "token-c", "Camille", events, () -> SEED, clock, scheduler);
+        created.start();
+        try {
+            Recorder creator = new Recorder();
+            created.tell(new Watch("conn-c", "w-c", "token-c", creator));
+            TableView view = creator.nextView();
+            assertThat(view.seat()).contains(Seat.N);
+            assertThat(view.seats().get(Seat.N.ordinal()).pseudo()).contains("Camille");
+            assertThat(view.seats().get(Seat.N.ordinal()).ready()).isFalse();
+        } finally {
+            created.stop();
+            assertThat(created.awaitStopped(Duration.ofSeconds(5))).isTrue();
+        }
+    }
+
+    @Test
+    void changingSeatMovesTheBindingToAFreeSeatNotReadyAndTellsEveryone() throws Exception {
+        Recorder other = watch("conn-0", "token-0");
+        other.nextView();
+        Recorder mover = watch("conn-1", "token-1");
+        mover.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, mover));
+        mover.nextView();
+        other.nextView();
+        table.tell(new SetReady("c-2", "token-1", Seat.N, mover));
+        mover.nextView();
+        other.nextView();
+
+        table.tell(new ChangeSeat("c-3", "token-1", Seat.N, Seat.E, mover));
+
+        TableView own = mover.nextView();
+        assertThat(own.version()).isEqualTo(3);
+        assertThat(own.seat()).contains(Seat.E);
+        assertThat(own.seats().get(Seat.N.ordinal()).pseudo()).isEmpty();
+        assertThat(own.seats().get(Seat.E.ordinal()).pseudo()).contains("Camille");
+        assertThat(own.seats().get(Seat.E.ordinal()).ready()).isFalse();
+        TableView seen = other.nextView();
+        assertThat(seen.version()).isEqualTo(3);
+        assertThat(seen.seat()).isEmpty();
+        assertThat(seen.seats().get(Seat.E.ordinal()).pseudo()).contains("Camille");
+        assertNothingMore(mover, other);
+    }
+
+    @Test
+    void aSeatChangeToATakenSeatOrFromAnotherSeatIsRefused() throws Exception {
+        Recorder first = watch("conn-1", "token-1");
+        Recorder second = watch("conn-2", "token-2");
+        first.nextView();
+        second.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, first));
+        first.nextView();
+        second.nextView();
+        table.tell(takeSeat("c-2", "token-2", "Dominique", Seat.E, second));
+        first.nextView();
+        second.nextView();
+
+        table.tell(new ChangeSeat("c-3", "token-1", Seat.N, Seat.E, first));
+        assertThat(first.nextRejected()).isEqualTo("c-3:SEAT_TAKEN");
+        table.tell(new ChangeSeat("c-4", "token-1", Seat.S, Seat.W, first));
+        assertThat(first.nextRejected()).isEqualTo("c-4:NOT_YOUR_SEAT");
+        table.tell(new ChangeSeat("c-5", "token-1", Seat.E, Seat.W, first));
+        assertThat(first.nextRejected()).isEqualTo("c-5:NOT_YOUR_SEAT");
+        table.tell(new Leave("c-6", "token-1", Seat.E, first));
+        assertThat(first.nextRejected()).isEqualTo("c-6:NOT_YOUR_SEAT");
+        assertNothingMore(first, second);
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void noSeatChangeNorLeaveOnceTheGameHasStarted() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        readyAll(seats);
+
+        table.tell(new ChangeSeat("c-1", token(Seat.N), Seat.N, Seat.E, seats.get(Seat.N)));
+        assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-1:GAME_STARTED");
+        table.tell(new Leave("c-2", token(Seat.N), Seat.N, seats.get(Seat.N)));
+        assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-2:GAME_STARTED");
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void leavingFreesTheSeatKeepsTheOthersReadyAndLetsEveryConnectionOfTheLeaverGo() throws Exception {
+        Recorder stayer = watch("conn-0", "token-0");
+        stayer.nextView();
+        table.tell(takeSeat("c-0", "token-0", "Dominique", Seat.S, stayer));
+        stayer.nextView();
+        table.tell(new SetReady("c-1", "token-0", Seat.S, stayer));
+        stayer.nextView();
+        Recorder leaver = watch("conn-1", "token-1");
+        Recorder leaverTab = watch("conn-2", "token-1");
+        leaver.nextView();
+        leaverTab.nextView();
+        table.tell(takeSeat("c-2", "token-1", "Camille", Seat.N, leaver));
+        stayer.nextView();
+        leaver.nextView();
+        leaverTab.nextView();
+
+        table.tell(new Leave("c-3", "token-1", Seat.N, leaver));
+
+        assertThat(leaver.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        assertThat(leaverTab.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        TableView seen = stayer.nextView();
+        assertThat(seen.seats().get(Seat.N.ordinal()).pseudo()).isEmpty();
+        assertThat(seen.seats().get(Seat.S.ordinal()).ready()).isTrue();
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:token-1");
+
+        // The leaver no longer watches: the next change reaches the stayer only.
+        table.tell(takeSeat("c-4", "token-9", "Eve", Seat.E, stayer));
+        stayer.nextView();
+        assertNothingMore(leaver, leaverTab);
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void theLastOneLeavingClosesTheTableAndItRefusesEverythingAfter() throws Exception {
+        Recorder watcher = watch("conn-0", "token-0");
+        watcher.nextView();
+        Recorder leaver = watch("conn-1", "token-1");
+        leaver.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, leaver));
+        watcher.nextView();
+        leaver.nextView();
+
+        table.tell(new Leave("c-2", "token-1", Seat.N, leaver));
+
+        assertThat(leaver.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        assertThat(watcher.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CLOSED");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:token-1");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+
+        // Late messages, queued before the lobby stops the table: each command is refused, nothing is stuck.
+        table.tell(new Watch("conn-3", "c-3", "token-3", watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-3:UNKNOWN_TABLE");
+        assertThat(watcher.watchRefusedBy).containsExactly("t-1");
+        int before = refusals.get();
+        table.tell(takeSeat("c-4", "token-3", "Eve", Seat.S, watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-4:UNKNOWN_TABLE");
+        assertThat(refusals).hasValue(before + 1);
+        table.tell(new SetReady("c-5", "token-1", Seat.N, watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-5:UNKNOWN_TABLE");
+        table.tell(new ChangeSeat("c-6", "token-1", Seat.N, Seat.E, watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-6:UNKNOWN_TABLE");
+        table.tell(new Leave("c-7", "token-1", Seat.N, watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-7:UNKNOWN_TABLE");
+        table.tell(new Play("c-8", "token-1", Seat.N, new Action.Pass(Seat.N), watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-8:UNKNOWN_TABLE");
+        table.tell(new Unwatch("conn-0"));
+        assertNothingMore(watcher, leaver);
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void aFullTableRefusesAnotherSessionButNotOneOfItsOwn() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+
+        Recorder fifth = new Recorder();
+        table.tell(new Watch("conn-5", "c-1", "token-5", fifth));
+        assertThat(fifth.nextRejected()).isEqualTo("c-1:TABLE_FULL");
+        assertThat(fifth.watchRefusedBy).containsExactly("t-1");
+
+        Recorder ownTab = new Recorder();
+        table.tell(new Watch("conn-n2", "c-2", token(Seat.N), ownTab));
+        assertThat(ownTab.nextView().seat()).contains(Seat.N);
+
+        // The fifth is no watcher: a change reaches the seats and the own tab only.
+        table.tell(new SetReady("c-3", token(Seat.E), Seat.E, seats.get(Seat.E)));
+        nextViews(seats);
+        ownTab.nextView();
+        assertNothingMore(fifth);
+    }
+
+    @Test
+    void aWatcherFromBeforeTheTableFilledIsDroppedWhenItsWatchIsRefused() throws Exception {
+        Recorder watcher = watch("conn-w", "token-w");
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
+
+        // The same connection opens the table again, now full: refused, and it follows the table no more.
+        table.tell(new Watch("conn-w", "c-1", "token-w", watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-1:TABLE_FULL");
+        assertThat(watcher.watchRefusedBy).containsExactly("t-1");
+
+        table.tell(new SetReady("c-2", token(Seat.E), Seat.E, seats.get(Seat.E)));
+        nextViews(seats);
+        assertNothingMore(watcher);
+    }
 
     private static String token(Seat seat) {
         return "token-" + seat;
@@ -962,7 +1320,7 @@ class TableActorTest {
 
     private Recorder watch(String connId, String token) {
         Recorder recorder = new Recorder();
-        table.tell(new Watch(connId, token, recorder));
+        table.tell(new Watch(connId, "w-" + connId, token, recorder));
         return recorder;
     }
 
@@ -1010,10 +1368,14 @@ class TableActorTest {
         }
     }
 
-    /** A sink feeding a queue: views as {@link TableView}, refusals as {@code "cmdId:code"}. */
+    /**
+     * A sink feeding a queue: views as {@link TableView}, refusals as {@code "cmdId:code"}, exits as
+     * {@code "exit:tableId:reason"}.
+     */
     private static final class Recorder implements TableViewSink {
 
         final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
+        final List<String> watchRefusedBy = new CopyOnWriteArrayList<>();
 
         @Override
         public void view(TableView view) {
@@ -1023,6 +1385,18 @@ class TableActorTest {
         @Override
         public void rejected(String cmdId, String code) {
             events.add(cmdId + ":" + code);
+        }
+
+        @Override
+        public void exit(String tableId, String reason) {
+            events.add("exit:" + tableId + ":" + reason);
+        }
+
+        /** Recorded as a plain refusal, the refusing table kept aside. */
+        @Override
+        public void watchRefused(String tableId, String cmdId, String code) {
+            watchRefusedBy.add(tableId);
+            rejected(cmdId, code);
         }
 
         TableView nextView() throws InterruptedException {

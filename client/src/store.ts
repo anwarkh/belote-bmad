@@ -18,6 +18,8 @@ export type StoreState<L extends Versioned = Versioned, T extends TableVersioned
   /** The view without a seat, while this connection watches the current table unseated. */
   readonly watcherView: T | null;
   readonly connectionStatus: ConnectionStatus;
+  /** A message for the home screen, set when a table lets this connection go or refuses its link (entry 6). */
+  readonly notice: string | null;
 };
 
 export type Store<L extends Versioned = Versioned, T extends TableVersioned = TableVersioned> = {
@@ -34,6 +36,8 @@ export type Store<L extends Versioned = Versioned, T extends TableVersioned = Ta
   applyTableView(seat: Seat | null, view: T): boolean;
   /** Drops every table view (leaving the table screen). */
   clearTableViews(): void;
+  /** Sets the home notice, or clears it with `null` once it has been read. */
+  setNotice(notice: string | null): void;
 };
 
 function isNewer(held: Versioned | null | undefined, incoming: Versioned): boolean {
@@ -50,6 +54,7 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
     tableViews: noViews,
     watcherView: null,
     connectionStatus: 'connecting',
+    notice: null,
   });
   const listeners = new Set<() => void>();
 
@@ -90,14 +95,23 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
         replace({ ...base, watcherView: view });
       } else {
         if (!isNewer(base.tableViews[seat], view)) return false;
-        // A seated connection gets seat views only from now on: its watcher view is stale.
-        replace({ ...base, watcherView: null, tableViews: Object.freeze({ ...base.tableViews, [seat]: view }) });
+        // A seated connection gets seat views only from now on: its watcher view is stale. A seat view of an older
+        // version is a seat the session no longer holds (it changed seat): every held seat gets each version.
+        const kept = Object.fromEntries(
+          Object.entries(base.tableViews).filter(([, held]) => held !== undefined && held.version >= view.version),
+        ) as Partial<Record<Seat, T>>;
+        replace({ ...base, watcherView: null, tableViews: Object.freeze({ ...kept, [seat]: view }) });
       }
       return true;
     },
     clearTableViews() {
       if (state.watcherView !== null || Object.keys(state.tableViews).length > 0) {
         replace({ ...state, tableViews: noViews, watcherView: null });
+      }
+    },
+    setNotice(notice) {
+      if (notice !== state.notice) {
+        replace({ ...state, notice });
       }
     },
   };

@@ -1,0 +1,7 @@
+{
+  "type": "changeSeat",
+  "cmdId": "c-4",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "seat": "N",
+  "to": "E"
+}

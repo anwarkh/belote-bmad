@@ -9,10 +9,14 @@ import belote.domain.Seat;
 /** Messages of a {@link TableActor}. Commands carry the sender's {@link TableViewSink} for their refusal. */
 public sealed interface TableMessage {
 
-    /** Connection {@code connId} of session {@code sessionToken} follows the table: it gets a view on each change. */
-    record Watch(String connId, String sessionToken, TableViewSink sink) implements TableMessage {
+    /**
+     * Connection {@code connId} of session {@code sessionToken} follows the table: it gets a view on each change. A
+     * table whose four seats are held by other sessions refuses it with {@code TABLE_FULL}, under {@code cmdId}.
+     */
+    record Watch(String connId, String cmdId, String sessionToken, TableViewSink sink) implements TableMessage {
         public Watch {
             Objects.requireNonNull(connId, "connId");
+            Objects.requireNonNull(cmdId, "cmdId");
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(sink, "sink");
         }
@@ -45,6 +49,28 @@ public sealed interface TableMessage {
     /** {@code seat} says Prêt. The game starts once the four seats are taken and ready. */
     record SetReady(String cmdId, String sessionToken, Seat seat, TableViewSink sink) implements TableMessage {
         public SetReady {
+            Objects.requireNonNull(cmdId, "cmdId");
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(sink, "sink");
+        }
+    }
+
+    /** Before the game, the session at {@code seat} moves to the free seat {@code to}, not ready. */
+    record ChangeSeat(String cmdId, String sessionToken, Seat seat, Seat to, TableViewSink sink)
+            implements TableMessage {
+        public ChangeSeat {
+            Objects.requireNonNull(cmdId, "cmdId");
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(seat, "seat");
+            Objects.requireNonNull(to, "to");
+            Objects.requireNonNull(sink, "sink");
+        }
+    }
+
+    /** Before the game, the session at {@code seat} leaves the table; the last one to leave closes it. */
+    record Leave(String cmdId, String sessionToken, Seat seat, TableViewSink sink) implements TableMessage {
+        public Leave {
             Objects.requireNonNull(cmdId, "cmdId");
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(seat, "seat");
