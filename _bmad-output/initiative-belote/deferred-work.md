@@ -11,7 +11,7 @@
 
 - source_plan: `_bmad-output/initiative-belote/epic-table-play/story-retour-au-siege-apres-un-rechargement-plan.md`
   summary: Une session expirée libère son siège **avant la partie** (comme `Leave`) et son entrée `tableByToken`. La table se ferme quand son dernier joueur part. **Pendant la partie**, le siège reste lié au jeton jusqu'à la fin : le jeu automatique joue à sa place, et un retour avec ce jeton retrouve le siège sous le pseudo d'origine. Absences et pause de reconnexion : epic 4.
-  evidence: Décision humaine (2026-12-13), à la planification de l'entrée 7. Entrée séparée, livrée après l'entrée 7. `SESSION_TTL_MS` vaut 60 s : libérer le siège en pleine donne casserait la partie après une minute de veille. Remplace le premier point de la section ci-dessus.
+  evidence: Décision humaine (2026-12-13), à la planification de l'entrée 7. Entrée séparée, livrée après l'entrée 7. `SESSION_TTL_MS` vaut 60 s : libérer le siège en pleine donne casserait la partie après une minute de veille. Remplace le premier point de la section ci-dessus. Planifié comme entrée 3.11.
 
 - source_plan: `_bmad-output/initiative-belote/epic-table-play/story-retour-au-siege-apres-un-rechargement-plan.md`
   summary: Détails d'interface de l'entrée 7 : (1) l'accueil affiche « Créer une table » pendant la connexion, puis le remplace par « Retourner à votre table » ; (2) le refus `ALREADY_SEATED` sur le lien d'une autre table n'offre pas de bouton de retour, alors que son `tableId` est connu.
