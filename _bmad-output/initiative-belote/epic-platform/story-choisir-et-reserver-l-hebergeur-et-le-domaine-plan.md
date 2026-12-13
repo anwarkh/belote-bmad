@@ -3,7 +3,7 @@ title: "Choisir et réserver l'hébergeur et le domaine"
 type: 'chore'
 ticket: '1'
 created: '2026-12-13'
-status: 'built'
+status: 'done'
 baseline_revision: 'b47e5f8fbf2560c15a4bfdde96464a536ceeb4e4'
 route: 'oneshot'
 route_source: 'auto'
