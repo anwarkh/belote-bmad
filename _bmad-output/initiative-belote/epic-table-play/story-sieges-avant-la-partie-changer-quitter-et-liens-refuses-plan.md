@@ -123,3 +123,31 @@ A closed table is not stopped by itself: the lobby stops it after removing it, a
 **Manual checks:**
 - Four isolated browser contexts on https://localhost: change seat, leave, last one leaves, reopen the link; a fifth context on a full table; one context at 360 px.
 
+
+## Code Review
+
+### 2026-12-13
+
+**Code review complete.** 0 `decision-needed` (1 résolu en defer), 5 `patch`, 2 `defer`, 10 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment (none failed).
+
+- [x] [Review][Patch] Les écrans client qui renvoient à l'accueil ne sont pas testés : extraire la décision de `TableScreen` (tableExit de cette table, `SENDS_HOME`) dans une fonction pure et la tester avec vitest [client/src/screens/TableScreen.tsx:28]
+- [x] [Review][Patch] `forget(tableId)` sur `exit` n'est pas couvert : ajouter à `GameWebSocketTest` un joueur qui quitte puis reprend un siège de la même table par `take-seat`, sur la même connexion [server/src/main/java/belote/adapters/ws/GameWebSocketHandler.java:337]
+- [x] [Review][Patch] Un `Watch` refusé `UNKNOWN_TABLE` par une table fermée laisse `watched` sur un acteur arrêté : oublier aussi sur ce code [server/src/main/java/belote/adapters/ws/GameWebSocketHandler.java:329]
+- [x] [Review][Patch] Un watcher déjà inscrit qui renvoie `openTable` sur une table devenue complète reste dans `watchers` alors que l'adaptateur l'oublie : sans `Unwatch` à la fermeture, un sink mort reste inscrit. Retirer le watcher dans la branche `TABLE_FULL` d'`onWatch` [server/src/main/java/belote/app/table/TableActor.java:186]
+- [x] [Review][Patch] « Cette table n'existe plus » s'affiche aussi pour un lien qui n'a jamais existé : écrire « Cette table n'existe pas ou plus. » [client/src/labels.ts:35]
+- [x] [Review][Defer] Le créateur peut se retrouver bloqué sur l'accueil par `ALREADY_SEATED` [client/src/screens/HomeScreen.tsx:29] — deferred: décision humaine (2026-12-13), traité par l'entrée 7 (retour au siège) avant la mise en production : si la session est déjà assise, l'accueil propose « Retourner à votre table ». L'epic 6 (liste des tables) ne couvre pas une table complète ou une partie commencée.
+- [x] [Review][Defer] Une table avant la partie dont les joueurs disparaissent sans « Quitter » ne se ferme jamais [server/src/main/java/belote/app/lobby/LobbyActor.java:229] — deferred: pré-existant (avant ce changement une table ne disparaissait jamais) ; l'expiration de session ne libère ni le siège ni `tableByToken`. Relève des absences (entrée 5, epic 4). Le créateur assis dès la création rend le cas plus fréquent.
+
+**Patches appliqués (2026-12-13) :** un `Watch` refusé passe désormais par `TableViewSink.watchRefused(tableId, …)`, et l'adaptateur oublie la table par son id (`forget`). Ce chemin unique couvre `TABLE_FULL` comme `UNKNOWN_TABLE` et remplace `forgetWatched()`, ce qui corrige aussi la course A/B rejetée plus bas. `onWatch` retire le watcher refusé `TABLE_FULL`. La décision de `TableScreen` est dans `client/src/tableReaction.ts`, avec `tableReaction.test.ts`. Nouveaux tests : `TableActorTest.aWatcherFromBeforeTheTableFilledIsDroppedWhenItsWatchIsRefused`, des assertions sur la table qui refuse, et une fin de `GameWebSocketTest.aFifthSessionOpeningAFullTableIsRefused` où un joueur quitte puis reprend son siège (le test échoue sans `forget`). `mvn -q verify`, `npm test`, `typecheck` et `build` passent.
+
+**Rejected**
+- false — Rafraîchir en spectateur une table complète renvoie à l'accueil : c'est la règle voulue (« Opening a full table is refused with `TABLE_FULL` »), et un joueur assis passe (`fullWithout`).
+- false — Élagage du store au même numéro de version ou à une version inférieure : la table envoie les vues d'une connexion dans l'ordre des versions, et deux sièges de même version n'existent qu'en mode test (entrée 9).
+- low — `changeSeat` vers son propre siège répond `SEAT_TAKEN` : le client ne propose « S'asseoir ici » que sur un siège libre, donc ce cas n'arrive jamais.
+- low — Un `TABLE_FULL` de la table A, arrivé après le `watch` de la table B, efface `watched` : il faut une course entre deux ouvertures sur la même connexion, et la correction ajoute un `tableId` à `rejected`.
+- low — Deux refus pour un même `cmdId` (`takeSeat` sur une table complète) : déjà rejeté à la passe 1, le client ouvre toujours la table avant.
+- low — Commande dite à une table déjà arrêtée, sans réponse : déjà rejeté à la passe 1, il faudrait que `Actor.tell` signale qu'il a jeté le message.
+- low — `SENDS_HOME` ne compare pas le `cmdId` : déjà rejeté à la passe 1, un refus tardif d'une table fermée arrive avec son `tableExit` de toute façon.
+- low — `leaveTable` envoyé par une connexion qui ne suit pas la table ne reçoit pas de réponse : le client ouvre toujours la table avant d'agir, et le retour au siège après un rechargement relève de l'entrée 7.
+- low — « Quitter la table » sans confirmation : c'est un choix d'interface, et le siège se reprend par le lien tant que la table vit.
+- low — `ExitReason` est fermé et le parseur client strict, ce qui oblige l'entrée 5 à les étendre : c'est voulu, l'entrée 5 ajoutera sa raison.

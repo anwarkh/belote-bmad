@@ -166,7 +166,7 @@ public final class TableActor extends Actor<TableMessage> {
      */
     private void refuseClosed(TableMessage message) {
         switch (message) {
-            case Watch watch -> reject(watch.sink(), watch.cmdId(), UNKNOWN_TABLE);
+            case Watch watch -> refuseWatch(watch, UNKNOWN_TABLE);
             case TakeSeat take -> {
                 take.onRefused().run();
                 reject(take.sink(), take.cmdId(), UNKNOWN_TABLE);
@@ -184,7 +184,8 @@ public final class TableActor extends Actor<TableMessage> {
 
     private void onWatch(Watch watch) {
         if (state.fullWithout(watch.sessionToken())) {
-            reject(watch.sink(), watch.cmdId(), TABLE_FULL);
+            watchers.remove(watch.connId()); // a watcher from before the table filled follows it no more either
+            refuseWatch(watch, TABLE_FULL);
             return;
         }
         Watcher watcher = new Watcher(watch.sessionToken(), watch.sink());
@@ -466,6 +467,13 @@ public final class TableActor extends Actor<TableMessage> {
         Map<Seat, Long> remaining = new EnumMap<>(Seat.class);
         deadlines.forEach((seat, deadline) -> remaining.put(seat, Math.max(0, deadline - now)));
         return remaining;
+    }
+
+    /** Like {@link #reject}, naming this table, so the connection forgets it if it was the one it watched. */
+    private void refuseWatch(Watch watch, String code) {
+        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version()).addKeyValue("code", code)
+                .log("table watch rejected");
+        watch.sink().watchRefused(tableId, watch.cmdId(), code);
     }
 
     private void reject(TableViewSink sink, String cmdId, String code) {

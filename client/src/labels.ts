@@ -32,7 +32,7 @@ const RANK_NAMES: Record<string, string> = {
 export const REJECTION_TEXT: Record<RejectionCode, string> = {
   BAD_MESSAGE: 'Message refusé par le serveur.',
   PSEUDO_TAKEN: 'Pseudo déjà pris.',
-  UNKNOWN_TABLE: "Cette table n'existe plus.",
+  UNKNOWN_TABLE: "Cette table n'existe pas ou plus.",
   SEAT_TAKEN: 'Ce siège est déjà pris.',
   ALREADY_SEATED: 'Vous êtes déjà assis à une table.',
   NOT_YOUR_SEAT: "Ce siège n'est pas le vôtre.",

@@ -326,9 +326,12 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
 
         @Override
         public void rejected(String cmdId, String code) {
-            if (TableActor.TABLE_FULL.equals(code)) {
-                connection.forgetWatched(); // only a Watch is refused TABLE_FULL: the table never registered it
-            }
+            send(connection, new Rejected(cmdId, code));
+        }
+
+        @Override
+        public void watchRefused(String tableId, String cmdId, String code) {
+            connection.forget(tableId); // the table does not keep this watch: the next one is told again
             send(connection, new Rejected(cmdId, code));
         }
 
@@ -398,16 +401,14 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             table.tell(watch);
         }
 
-        /** The table {@code tableId} let this connection go: it watches nothing any more, if that was its table. */
+        /**
+         * The table {@code tableId} let this connection go, or refused its watch: it watches nothing any more, if that
+         * was its table. Matched by id, so a late answer of a table it no longer watches leaves the current one.
+         */
         synchronized void forget(String tableId) {
             if (watched != null && watched.tableId().equals(tableId)) {
                 watched = null;
             }
-        }
-
-        /** The table refused this connection's watch: it watches nothing, so the next watch is told again. */
-        synchronized void forgetWatched() {
-            watched = null;
         }
 
         /** Returns {@code false} if the connection is already gone, so the welcome must not be sent. */

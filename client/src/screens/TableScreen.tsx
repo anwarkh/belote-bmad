@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { connection } from '../connection';
-import { EXIT_TEXT, REJECTION_TEXT, SEAT_NAMES, SENDS_HOME } from '../labels';
+import { REJECTION_TEXT, SEAT_NAMES } from '../labels';
 import { navigate } from '../router';
 import { store, useStore } from '../store';
+import { tableReaction } from '../tableReaction';
 import type { CommandInput, RejectionCode, TableView } from '../protocol';
 import { GameScreen } from './GameScreen';
 
@@ -26,13 +27,10 @@ export function TableScreen({ tableId }: { tableId: string }) {
   useEffect(
     () =>
       connection.subscribe((event) => {
-        if (event.type === 'tableExit') {
-          if (event.tableId === tableId) goHome(EXIT_TEXT[event.reason]);
-        } else if (event.type === 'rejected') {
-          if (SENDS_HOME.includes(event.code)) goHome(REJECTION_TEXT[event.code]);
-          // PAUSED is no player error: the table is showing the end of a deal, so no text.
-          else if (event.code !== 'PAUSED') setRefusal(event.code);
-        }
+        const reaction = tableReaction(event, tableId);
+        if (reaction === null) return;
+        if ('home' in reaction) goHome(reaction.home);
+        else setRefusal(reaction.refusal);
       }),
     [tableId],
   );

@@ -13,6 +13,14 @@ public interface TableViewSink {
     void rejected(String cmdId, String code);
 
     /**
+     * A {@code Watch} of this connection is refused by table {@code tableId} ({@code TABLE_FULL}, or
+     * {@code UNKNOWN_TABLE} once closed): the connection does not follow that table. Sent as a plain refusal.
+     */
+    default void watchRefused(String tableId, String cmdId, String code) {
+        rejected(cmdId, code);
+    }
+
+    /**
      * This connection is no longer at table {@code tableId} and no longer follows it: {@code reason} is
      * {@code LEFT} (its session left the table) or {@code CLOSED} (the table closed).
      */

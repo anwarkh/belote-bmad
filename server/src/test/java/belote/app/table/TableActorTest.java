@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -1144,6 +1145,7 @@ class TableActorTest {
         // Late messages, queued before the lobby stops the table: each command is refused, nothing is stuck.
         table.tell(new Watch("conn-3", "c-3", "token-3", watcher));
         assertThat(watcher.nextRejected()).isEqualTo("c-3:UNKNOWN_TABLE");
+        assertThat(watcher.watchRefusedBy).containsExactly("t-1");
         int before = refusals.get();
         table.tell(takeSeat("c-4", "token-3", "Eve", Seat.S, watcher));
         assertThat(watcher.nextRejected()).isEqualTo("c-4:UNKNOWN_TABLE");
@@ -1168,6 +1170,7 @@ class TableActorTest {
         Recorder fifth = new Recorder();
         table.tell(new Watch("conn-5", "c-1", "token-5", fifth));
         assertThat(fifth.nextRejected()).isEqualTo("c-1:TABLE_FULL");
+        assertThat(fifth.watchRefusedBy).containsExactly("t-1");
 
         Recorder ownTab = new Recorder();
         table.tell(new Watch("conn-n2", "c-2", token(Seat.N), ownTab));
@@ -1178,6 +1181,22 @@ class TableActorTest {
         nextViews(seats);
         ownTab.nextView();
         assertNothingMore(fifth);
+    }
+
+    @Test
+    void aWatcherFromBeforeTheTableFilledIsDroppedWhenItsWatchIsRefused() throws Exception {
+        Recorder watcher = watch("conn-w", "token-w");
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
+
+        // The same connection opens the table again, now full: refused, and it follows the table no more.
+        table.tell(new Watch("conn-w", "c-1", "token-w", watcher));
+        assertThat(watcher.nextRejected()).isEqualTo("c-1:TABLE_FULL");
+        assertThat(watcher.watchRefusedBy).containsExactly("t-1");
+
+        table.tell(new SetReady("c-2", token(Seat.E), Seat.E, seats.get(Seat.E)));
+        nextViews(seats);
+        assertNothingMore(watcher);
     }
 
     private static String token(Seat seat) {
@@ -1241,6 +1260,7 @@ class TableActorTest {
     private static final class Recorder implements TableViewSink {
 
         final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
+        final List<String> watchRefusedBy = new CopyOnWriteArrayList<>();
 
         @Override
         public void view(TableView view) {
@@ -1255,6 +1275,13 @@ class TableActorTest {
         @Override
         public void exit(String tableId, String reason) {
             events.add("exit:" + tableId + ":" + reason);
+        }
+
+        /** Recorded as a plain refusal, the refusing table kept aside. */
+        @Override
+        public void watchRefused(String tableId, String cmdId, String code) {
+            watchRefusedBy.add(tableId);
+            rejected(cmdId, code);
         }
 
         TableView nextView() throws InterruptedException {

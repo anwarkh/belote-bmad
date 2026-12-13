@@ -494,6 +494,17 @@ class GameWebSocketTest {
         players.get(4).send(command("take-seat.json", tableId, "W"));
         assertThat(players.get(4).next().has("seat")).as("the watcher view of its new watch").isFalse();
         assertThat(players.get(4).next().get("seat").asString()).isEqualTo("W");
+
+        // A leaver's connection forgot the table on its exit: taking a seat there again watches it anew.
+        players.get(2).send(command("leave-table.json", tableId, "S"));
+        JsonNode exit = players.get(2).next();
+        while (exit.get("type").asString().equals("tableView")) {
+            exit = players.get(2).next(); // the views of W leaving and of the fifth sitting come first
+        }
+        assertThat(exit.get("type").asString()).isEqualTo("tableExit");
+        players.get(2).send(command("take-seat.json", tableId, "S"));
+        assertThat(players.get(2).next().has("seat")).as("the watcher view of its new watch").isFalse();
+        assertThat(players.get(2).next().get("seat").asString()).isEqualTo("S");
     }
 
     @Test

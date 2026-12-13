@@ -182,4 +182,4 @@ Les identifiants du protocole sont en anglais.
   l'accueil avec un message. `reason` vaut `LEFT | CLOSED` ; l'entrée 5 ajoutera les siennes.
 - **Lien refusé :** `openTable` d'une table pleine d'autres sessions reçoit `TABLE_FULL` (une session assise à sa
   table pleine la rouvre normalement) ; d'une table inconnue, `UNKNOWN_TABLE`. Dans les deux cas le client revient à
-  l'accueil : « Cette table est complète. » ou « Cette table n'existe plus. ».
+  l'accueil : « Cette table est complète. » ou « Cette table n'existe pas ou plus. ».
