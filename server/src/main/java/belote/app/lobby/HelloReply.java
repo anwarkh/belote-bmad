@@ -6,8 +6,11 @@ package belote.app.lobby;
  */
 public interface HelloReply {
 
-    /** The hello is accepted: the connection now belongs to the session holding {@code sessionToken}. */
-    void welcome(String sessionToken);
+    /**
+     * The hello is accepted: the connection now belongs to the session holding {@code sessionToken}. {@code tableId}
+     * is the table that session is seated at or reserved for, {@code null} when it holds none.
+     */
+    void welcome(String sessionToken, String tableId);
 
     /** The hello is refused with a protocol {@code code} (see {@link LobbyActor#PSEUDO_TAKEN}). */
     void rejected(String code);

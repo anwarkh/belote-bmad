@@ -65,9 +65,12 @@ public final class Messages {
     public record Hello(String pseudo, String sessionToken, List<Seat> watchSeats) implements Message {
     }
 
-    /** Server to client answer to {@code hello}. */
+    /**
+     * Server to client answer to {@code hello}. {@code tableId} names the table the session is seated at (or reserved
+     * for); it is absent when the session holds none.
+     */
     @JsonTypeName("welcome")
-    public record Welcome(String sessionToken) implements Message {
+    public record Welcome(String sessionToken, String tableId) implements Message {
     }
 
     /** Heartbeat, both directions (AD-9). */
@@ -75,9 +78,16 @@ public final class Messages {
     public record Ping() implements Message {
     }
 
-    /** Refusal. {@code cmdId} is absent when the refused message carried none. */
+    /**
+     * Refusal. {@code cmdId} is absent when the refused message carried none. {@code tableId} is present on
+     * {@code ALREADY_SEATED} only: the table the session already holds.
+     */
     @JsonTypeName("rejected")
-    public record Rejected(String cmdId, String code) implements Message {
+    public record Rejected(String cmdId, String code, String tableId) implements Message {
+
+        public Rejected(String cmdId, String code) {
+            this(cmdId, code, null);
+        }
     }
 
     /** Client to server: create a table. Answered by {@code tableCreated}. */

@@ -66,7 +66,7 @@ class LobbyActorTest {
         assertThat(view.seats().get(Seat.N.ordinal()).ready()).isFalse();
 
         // One table per session (AD-8): a seated creator cannot create another one.
-        assertThat(createTable("c-2", "token-1")).isEqualTo("rejected:c-2:ALREADY_SEATED");
+        assertThat(createTable("c-2", "token-1")).isEqualTo("rejected:c-2:ALREADY_SEATED:table-1");
         assertThat(lobby.tables().size()).isEqualTo(1);
         assertThat(createTable("c-3", "token-2")).isEqualTo("created:c-3:table-2");
         assertThat(lobby.tables().size()).isEqualTo(2);
@@ -100,15 +100,15 @@ class LobbyActorTest {
 
         // One table per session (AD-8): a second seat here, or a seat at another table, is refused by the lobby.
         lobby.tell(new TakeSeat("c-4", "token-3", "table-1", Seat.E, sink));
-        assertThat(sink.next()).isEqualTo("c-4:ALREADY_SEATED");
+        assertThat(sink.next()).isEqualTo("c-4:ALREADY_SEATED:table-1");
         lobby.tell(new TakeSeat("c-5", "token-3", "table-2", Seat.E, sink));
-        assertThat(sink.next()).isEqualTo("c-5:ALREADY_SEATED");
+        assertThat(sink.next()).isEqualTo("c-5:ALREADY_SEATED:table-1");
         // The same for a creator, seated from birth.
         Recorder creator = new Recorder();
         lobby.tell(new TakeSeat("c-6", "token-1", "table-1", Seat.W, creator));
-        assertThat(creator.next()).isEqualTo("c-6:ALREADY_SEATED");
+        assertThat(creator.next()).isEqualTo("c-6:ALREADY_SEATED:table-1");
         lobby.tell(new TakeSeat("c-7", "token-1", "table-2", Seat.W, creator));
-        assertThat(creator.next()).isEqualTo("c-7:ALREADY_SEATED");
+        assertThat(creator.next()).isEqualTo("c-7:ALREADY_SEATED:table-1");
     }
 
     @Test
@@ -216,6 +216,43 @@ class LobbyActorTest {
             assertThat(createTable("n-" + i, "token-" + (i + 1))).as("session %d is free again", i + 1)
                     .isEqualTo("created:n-" + i + ":table-" + (i + 2));
         }
+    }
+
+    @Test
+    void welcomeNamesTheTableOfASeatedSessionOnly() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+
+        // A new connection of the seated creator, as after a reload or on a new tab.
+        assertThat(hello("conn-3", "Camille", "token-1")).isEqualTo("welcome:token-1@table-1");
+        // A session seated nowhere, and a new one, get no table.
+        assertThat(hello("conn-4", "Dominique", "token-2")).isEqualTo("welcome:token-2");
+        assertThat(hello("conn-5", "Eve", null)).isEqualTo("welcome:token-3");
+
+        // A session that took a seat is named its table too.
+        Recorder eve = new Recorder();
+        watch(eve, "conn-5", "token-3", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-3", "table-1", Seat.S, eve));
+        assertThat(((TableView) eve.next()).seat()).contains(Seat.S);
+        assertThat(hello("conn-6", "Eve", "token-3")).isEqualTo("welcome:token-3@table-1");
+    }
+
+    @Test
+    void welcomeNoLongerNamesATableTheSessionLeft() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+        Recorder dominique = new Recorder();
+        watch(dominique, "conn-2", "token-2", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-2", "table-1", Seat.S, dominique));
+        dominique.next();
+
+        lobby.tables().find("table-1").orElseThrow()
+                .tell(new TableMessage.Leave("c-3", "token-2", Seat.S, dominique));
+        assertThat(dominique.next()).isEqualTo("exit:table-1:LEFT");
+
+        assertThat(hello("conn-3", "Dominique", "token-2")).isEqualTo("welcome:token-2");
     }
 
     @Test
@@ -341,7 +378,10 @@ class LobbyActorTest {
         assertThat(scheduler.pendingCount()).isZero();
     }
 
-    /** Tells a createTable and waits for its reply: {@code created:<cmdId>:<tableId>} or {@code rejected:...}. */
+    /**
+     * Tells a createTable and waits for its reply: {@code created:<cmdId>:<tableId>}, {@code rejected:<cmdId>:<code>}
+     * or {@code rejected:<cmdId>:ALREADY_SEATED:<tableId>}.
+     */
     private String createTable(String cmdId, String token) throws InterruptedException {
         BlockingQueue<String> replies = new LinkedBlockingQueue<>();
         lobby.tell(new CreateTable(cmdId, token, new CreateTableReply() {
@@ -353,6 +393,11 @@ class LobbyActorTest {
             @Override
             public void rejected(String id, String code) {
                 replies.add("rejected:" + id + ":" + code);
+            }
+
+            @Override
+            public void alreadySeated(String id, String tableId) {
+                replies.add("rejected:" + id + ":ALREADY_SEATED:" + tableId);
             }
         }));
         String reply = replies.poll(5, TimeUnit.SECONDS);
@@ -368,7 +413,10 @@ class LobbyActorTest {
         return (TableView) recorder.next();
     }
 
-    /** A table sink: views as {@link TableView}, refusals as {@code "cmdId:code"}, exits as {@code "exit:id:reason"}. */
+    /**
+     * A table sink: views as {@link TableView}, refusals as {@code "cmdId:code"} (or
+     * {@code "cmdId:ALREADY_SEATED:tableId"}), exits as {@code "exit:id:reason"}.
+     */
     private static final class Recorder implements TableViewSink {
 
         final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
@@ -384,6 +432,11 @@ class LobbyActorTest {
         }
 
         @Override
+        public void alreadySeated(String cmdId, String tableId) {
+            events.add(cmdId + ":ALREADY_SEATED:" + tableId);
+        }
+
+        @Override
         public void exit(String tableId, String reason) {
             events.add("exit:" + tableId + ":" + reason);
         }
@@ -395,13 +448,16 @@ class LobbyActorTest {
         }
     }
 
-    /** Tells a hello and waits for its reply, rendered as {@code welcome:<token>} or {@code rejected:<code>}. */
+    /**
+     * Tells a hello and waits for its reply, rendered as {@code welcome:<token>}, {@code welcome:<token>@<tableId>}
+     * for a session holding a table, or {@code rejected:<code>}.
+     */
     private String hello(String connId, String pseudo, String token) throws InterruptedException {
         BlockingQueue<String> replies = new LinkedBlockingQueue<>();
         lobby.tell(new Hello(connId, pseudo, token, List.of(), new HelloReply() {
             @Override
-            public void welcome(String sessionToken) {
-                replies.add("welcome:" + sessionToken);
+            public void welcome(String sessionToken, String tableId) {
+                replies.add("welcome:" + sessionToken + (tableId == null ? "" : "@" + tableId));
             }
 
             @Override

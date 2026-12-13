@@ -10,6 +10,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'hello.json': 'hello',
   'hello-with-token.json': 'hello',
   'welcome.json': 'welcome',
+  'welcome-seated.json': 'welcome',
   'ping.json': 'ping',
   'rejected.json': 'rejected',
   'rejected-pseudo-taken.json': 'rejected',
@@ -100,7 +101,6 @@ describe('table rejection codes', () => {
   it.each([
     ['rejected-unknown-table.json', 'UNKNOWN_TABLE'],
     ['rejected-seat-taken.json', 'SEAT_TAKEN'],
-    ['rejected-already-seated.json', 'ALREADY_SEATED'],
     ['rejected-not-your-seat.json', 'NOT_YOUR_SEAT'],
     ['rejected-game-started.json', 'GAME_STARTED'],
     ['rejected-no-game.json', 'NO_GAME'],
@@ -115,6 +115,36 @@ describe('table rejection codes', () => {
   ])('%s carries %s with its cmdId', (name, code) => {
     const raw = readFileSync(join(FIXTURES_DIR, name), 'utf8');
     expect(parseServerMessage(raw)).toEqual({ type: 'rejected', cmdId: JSON.parse(raw).cmdId, code });
+  });
+});
+
+describe('return to the seat (entry 7)', () => {
+  function fixture(name: string): string {
+    return readFileSync(join(FIXTURES_DIR, name), 'utf8');
+  }
+
+  it('a welcome names the table of a seated session only', () => {
+    const free = JSON.parse(fixture('welcome.json'));
+    const seated = JSON.parse(fixture('welcome-seated.json'));
+    expect(parseServerMessage(fixture('welcome.json'))).toEqual({ type: 'welcome', sessionToken: free.sessionToken });
+    expect(parseServerMessage(fixture('welcome-seated.json'))).toEqual({
+      type: 'welcome',
+      sessionToken: seated.sessionToken,
+      tableId: seated.tableId,
+    });
+  });
+
+  it('ALREADY_SEATED carries its cmdId and the table the session holds', () => {
+    const raw = fixture('rejected-already-seated.json');
+    const { cmdId, tableId } = JSON.parse(raw);
+    expect(parseServerMessage(raw)).toEqual({ type: 'rejected', cmdId, code: 'ALREADY_SEATED', tableId });
+  });
+
+  it.each([
+    '{"type":"welcome","sessionToken":"t","tableId":7}',
+    '{"type":"rejected","code":"ALREADY_SEATED","tableId":[]}',
+  ])('refuses a tableId that is not a string: %s', (raw) => {
+    expect(parseServerMessage(raw)).toBeNull();
   });
 });
 

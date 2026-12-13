@@ -26,6 +26,12 @@ const SEAT_TAKEN = fixture('rejected-seat-taken.json');
 const WATCHER_VIEW = fixture('table-view-watcher.json');
 const BIDDING_VIEW = fixture('table-view-bidding.json');
 const TABLE_EXIT_CLOSED = fixture('table-exit-closed.json');
+const WELCOME_SEATED = fixture('welcome-seated.json');
+const ALREADY_SEATED = fixture('rejected-already-seated.json');
+const UNKNOWN_TABLE = fixture('rejected-unknown-table.json');
+const TABLE_FULL = fixture('rejected-table-full.json');
+const TABLE_EXIT_LEFT = fixture('table-exit-left.json');
+const SEATED_TABLE: string = JSON.parse(WELCOME_SEATED).tableId;
 
 class FakeSocket implements SocketLike {
   sent: unknown[] = [];
@@ -401,5 +407,98 @@ describe('table commands', () => {
     socket.receive(BIDDING_VIEW);
     expect(store.getSnapshot().tableViews.S).toEqual(JSON.parse(BIDDING_VIEW));
     expect(store.getSnapshot().watcherView).toBeNull();
+  });
+});
+
+describe('seated table (entry 7)', () => {
+  const seatedTableId = () => store.getSnapshot().seatedTableId;
+  const withTable = (raw: string, tableId: string): string => JSON.stringify({ ...JSON.parse(raw), tableId });
+
+  it('welcome sets the seated table from its tableId, and a welcome without one clears it', () => {
+    connection.start('Camille');
+    const socket = last();
+    socket.open();
+    socket.receive(WELCOME_SEATED);
+    expect(seatedTableId()).toBe(SEATED_TABLE);
+
+    socket.serverClose();
+    vi.advanceTimersByTime(1_000);
+    last().open();
+    last().receive(WELCOME);
+    expect(seatedTableId()).toBeNull();
+  });
+
+  it('ALREADY_SEATED with its tableId sets the seated table and still reaches the subscribers', () => {
+    const events: ConnectionEvent[] = [];
+    connection.subscribe((event) => events.push(event));
+    connection.start('Camille');
+    const socket = connectAndWelcome();
+
+    socket.receive(ALREADY_SEATED);
+
+    expect(seatedTableId()).toBe(JSON.parse(ALREADY_SEATED).tableId);
+    expect(events).toEqual([JSON.parse(ALREADY_SEATED)]);
+  });
+
+  it('a seat view sets the seated table', () => {
+    connection.start('Camille');
+    const socket = connectAndWelcome();
+
+    socket.receive(BIDDING_VIEW);
+
+    expect(seatedTableId()).toBe(JSON.parse(BIDDING_VIEW).tableId);
+  });
+
+  it('a tableExit of the seated table clears it; of another table, it does not', () => {
+    connection.start('Camille');
+    const socket = last();
+    socket.open();
+    socket.receive(WELCOME_SEATED);
+
+    socket.receive(withTable(TABLE_EXIT_CLOSED, 'another'));
+    expect(seatedTableId()).toBe(SEATED_TABLE);
+    socket.receive(withTable(TABLE_EXIT_LEFT, SEATED_TABLE));
+    expect(seatedTableId()).toBeNull();
+  });
+
+  it('UNKNOWN_TABLE for an openTable of the seated table clears it', () => {
+    connection.start('Camille');
+    const socket = last();
+    socket.open();
+    socket.receive(WELCOME_SEATED);
+
+    const other = connection.send({ type: 'openTable', tableId: 'another' });
+    socket.receive(JSON.stringify({ ...JSON.parse(UNKNOWN_TABLE), cmdId: other }));
+    expect(seatedTableId()).toBe(SEATED_TABLE);
+
+    const mine = connection.send({ type: 'openTable', tableId: SEATED_TABLE });
+    socket.receive(JSON.stringify({ ...JSON.parse(UNKNOWN_TABLE), cmdId: mine }));
+    expect(seatedTableId()).toBeNull();
+  });
+
+  it('TABLE_FULL for an openTable of the seated table clears it', () => {
+    connection.start('Camille');
+    const socket = last();
+    socket.open();
+    socket.receive(WELCOME_SEATED);
+
+    const other = connection.send({ type: 'openTable', tableId: 'another' });
+    socket.receive(JSON.stringify({ ...JSON.parse(TABLE_FULL), cmdId: other }));
+    expect(seatedTableId()).toBe(SEATED_TABLE);
+
+    const mine = connection.send({ type: 'openTable', tableId: SEATED_TABLE });
+    socket.receive(JSON.stringify({ ...JSON.parse(TABLE_FULL), cmdId: mine }));
+    expect(seatedTableId()).toBeNull();
+  });
+
+  it('a watcher view of the seated table clears it', () => {
+    connection.start('Camille');
+    const socket = last();
+    socket.open();
+    socket.receive(WELCOME_SEATED);
+
+    socket.receive(withTable(WATCHER_VIEW, SEATED_TABLE));
+
+    expect(seatedTableId()).toBeNull();
   });
 });

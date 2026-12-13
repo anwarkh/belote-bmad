@@ -48,7 +48,10 @@ export type KeyValueStorage = {
 };
 
 export type ConnectionDeps = {
-  store: Pick<Store<Versioned, TableView>, 'setConnectionStatus' | 'applyTableView'>;
+  store: Pick<
+    Store<Versioned, TableView>,
+    'getSnapshot' | 'setConnectionStatus' | 'applyTableView' | 'setSeatedTableId'
+  >;
   openSocket: () => SocketLike;
   storage: KeyValueStorage;
   timers: Timers;
@@ -87,6 +90,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
   let reconnectTimer: TimerId | null = null;
   let attempt = 0;
   let chosen: string | null = null; // the pseudo of this start(): typed, or the stored one
+  let lastOpen: { cmdId: string; tableId: string } | null = null; // the last openTable sent
   const listeners = new Set<(event: ConnectionEvent) => void>();
 
   function read(key: string): string | null {
@@ -168,6 +172,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
         if (read(TOKEN_KEY) !== message.sessionToken) write(TOKEN_KEY, message.sessionToken);
         if (chosen !== null && read(PSEUDO_KEY) !== chosen) write(PSEUDO_KEY, chosen);
         attempt = 0;
+        store.setSeatedTableId(message.tableId ?? null); // entry 7: where this session sits, if anywhere
         setStatus('connected');
         if (heartbeat === null) {
           heartbeat = timers.setInterval(() => {
@@ -177,6 +182,16 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
         return;
       }
       case 'rejected':
+        if (message.code === 'ALREADY_SEATED' && message.tableId !== undefined) {
+          store.setSeatedTableId(message.tableId);
+        } else if (
+          (message.code === 'UNKNOWN_TABLE' || message.code === 'TABLE_FULL') &&
+          lastOpen !== null &&
+          message.cmdId === lastOpen.cmdId &&
+          lastOpen.tableId === store.getSnapshot().seatedTableId
+        ) {
+          store.setSeatedTableId(null); // the remembered table is gone or not ours: the home offers to create one
+        }
         if (message.cmdId !== undefined) {
           emit({ ...message, cmdId: message.cmdId });
         } else if (message.code === 'PSEUDO_TAKEN' && status !== 'connected') {
@@ -186,8 +201,11 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
           setStatus('rejected'); // the pseudo screen comes back, with « pseudo déjà pris »
         }
         return;
-      case 'tableCreated':
       case 'tableExit':
+        if (message.tableId === store.getSnapshot().seatedTableId) store.setSeatedTableId(null);
+        emit(message);
+        return;
+      case 'tableCreated':
         emit(message);
         return;
       case 'tableView':
@@ -252,6 +270,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
     send(command) {
       if (status !== 'connected' || socket === null) return null;
       const cmdId = newCmdId();
+      if (command.type === 'openTable') lastOpen = { cmdId, tableId: command.tableId };
       send(socket, { ...command, cmdId } as TableCommand);
       return cmdId;
     },

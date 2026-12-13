@@ -20,6 +20,12 @@ export type StoreState<L extends Versioned = Versioned, T extends TableVersioned
   readonly connectionStatus: ConnectionStatus;
   /** A message for the home screen, set when a table lets this connection go or refuses its link (entry 6). */
   readonly notice: string | null;
+  /**
+   * The table this session is seated at, as last heard (entry 7): from `welcome`, an `ALREADY_SEATED` refusal or a
+   * seat view. The home screen offers to go back to it. It may be stale across tabs: its link then ends on the
+   * watcher view or on `UNKNOWN_TABLE`.
+   */
+  readonly seatedTableId: string | null;
 };
 
 export type Store<L extends Versioned = Versioned, T extends TableVersioned = TableVersioned> = {
@@ -30,14 +36,16 @@ export type Store<L extends Versioned = Versioned, T extends TableVersioned = Ta
   applyLobbyView(view: L): boolean;
   /**
    * Takes a view of `seat`, or the watcher view when `seat` is `null`, under the version rule of its slot. A view of
-   * another table first drops every held table view; a seat view drops the watcher view. Returns whether the view
-   * was taken.
+   * another table first drops every held table view; a seat view drops the watcher view and makes its table the
+   * seated one; a watcher view of the seated table clears it. Returns whether the view was taken.
    */
   applyTableView(seat: Seat | null, view: T): boolean;
   /** Drops every table view (leaving the table screen). */
   clearTableViews(): void;
   /** Sets the home notice, or clears it with `null` once it has been read. */
   setNotice(notice: string | null): void;
+  /** Sets the table this session is seated at, or `null` when it holds none (entry 7). */
+  setSeatedTableId(tableId: string | null): void;
 };
 
 function isNewer(held: Versioned | null | undefined, incoming: Versioned): boolean {
@@ -55,6 +63,7 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
     watcherView: null,
     connectionStatus: 'connecting',
     notice: null,
+    seatedTableId: null,
   });
   const listeners = new Set<() => void>();
 
@@ -92,7 +101,9 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
       const base = current !== null && current !== view.tableId ? { ...state, tableViews: noViews, watcherView: null } : state;
       if (seat === null) {
         if (!isNewer(base.watcherView, view)) return false;
-        replace({ ...base, watcherView: view });
+        // A watcher view of the remembered table: this session no longer sits there (entry 7).
+        const seatedTableId = base.seatedTableId === view.tableId ? null : base.seatedTableId;
+        replace({ ...base, watcherView: view, seatedTableId });
       } else {
         if (!isNewer(base.tableViews[seat], view)) return false;
         // A seated connection gets seat views only from now on: its watcher view is stale. A seat view of an older
@@ -100,7 +111,12 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
         const kept = Object.fromEntries(
           Object.entries(base.tableViews).filter(([, held]) => held !== undefined && held.version >= view.version),
         ) as Partial<Record<Seat, T>>;
-        replace({ ...base, watcherView: null, tableViews: Object.freeze({ ...kept, [seat]: view }) });
+        replace({
+          ...base,
+          watcherView: null,
+          tableViews: Object.freeze({ ...kept, [seat]: view }),
+          seatedTableId: view.tableId,
+        });
       }
       return true;
     },
@@ -112,6 +128,11 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
     setNotice(notice) {
       if (notice !== state.notice) {
         replace({ ...state, notice });
+      }
+    },
+    setSeatedTableId(tableId) {
+      if (tableId !== state.seatedTableId) {
+        replace({ ...state, seatedTableId: tableId });
       }
     },
   };
