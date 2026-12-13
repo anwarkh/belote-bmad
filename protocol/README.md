@@ -151,7 +151,8 @@ Les identifiants du protocole sont en anglais.
 - **`declarations`** : `[{ seat, declaration }]`, toutes les annonces de la donne, dans l'ordre ; toujours présent, `[]`
   sans annonce, remis à `[]` à chaque nouvelle donne. Les annonces sont publiques (FR-11) : chaque siège les voit.
 - **`ILLEGAL_DECLARATION`** : une carte légale envoyée avec une annonce qui n'est pas offerte avec elle. Une carte
-  illégale reste `ILLEGAL_CARD`, annonce ou pas. Un contre ou un surcontre non offert est `ILLEGAL_BID`.
+  illégale reste `ILLEGAL_CARD`, annonce ou pas. Un contre ou un surcontre non offert est `ILLEGAL_BID` pendant les enchères, `WRONG_PHASE`
+  pendant le jeu.
 - **Contre :** après le contre, les deux sièges de l'équipe contrée sont dans `toAct`, chacun avec son chrono ; chacun
   peut passer ou surcontrer. Le jeu automatique ne contre, ne surcontre ni n'annonce jamais.
 

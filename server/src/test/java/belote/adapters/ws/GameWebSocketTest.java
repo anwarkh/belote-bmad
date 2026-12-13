@@ -315,6 +315,9 @@ class GameWebSocketTest {
         assertThat(dealt).as("four disjoint hands of 8").hasSize(32);
 
         boolean bidPlaced = false;
+        boolean doubled = false;
+        boolean redoubled = false;
+        int declared = 0;
         boolean declarationRefused = false;
         int moves = 0;
         int autoMoves = 0;
@@ -339,18 +342,28 @@ class GameWebSocketTest {
                 autoMoves++;
                 continue;
             }
+            // The first bid is doubled, then redoubled, all over the wire; a card offered declared is played declared.
             JsonNode action = null;
             for (JsonNode candidate : legal) {
                 String kind = candidate.get("kind").asString();
-                if (kind.equals("playCard") || kind.equals(bidPlaced ? "pass" : "bid")) {
+                if (kind.equals("double") || kind.equals("redouble") || candidate.has("declaration")) {
                     action = candidate;
                     break;
                 }
             }
+            for (JsonNode candidate : legal) {
+                String kind = candidate.get("kind").asString();
+                if (action == null && (kind.equals("playCard") || kind.equals(bidPlaced ? "pass" : "bid"))) {
+                    action = candidate;
+                }
+            }
             assertThat(action).as("an action among %s", legal).isNotNull();
-            ObjectNode play = (ObjectNode) MAPPER.readTree(switch (action.get("kind").asString()) {
+            String kind = action.get("kind").asString();
+            ObjectNode play = (ObjectNode) MAPPER.readTree(switch (kind) {
                 case "bid" -> fixture("place-bid.json");
                 case "pass" -> fixture("pass.json");
+                case "double" -> fixture("double.json");
+                case "redouble" -> fixture("redouble.json");
                 default -> fixture("play-card.json");
             });
             play.put("tableId", tableId).put("seat", seats.get(actor)).put("cmdId", "m-" + moves);
@@ -363,14 +376,42 @@ class GameWebSocketTest {
                     assertDeclarationRefusals(players.get(actor), play, legal);
                     declarationRefused = true;
                 }
+                if (action.has("declaration")) {
+                    play.put("declaration", action.get("declaration").asString());
+                }
             }
-            bidPlaced |= action.get("kind").asString().equals("bid");
+            bidPlaced |= kind.equals("bid");
             players.get(actor).send(MAPPER.writeValueAsString(play));
             views = nextViews(players);
-            assertThat(views.getFirst().get("game").get("recent").get("lastMove").get("auto").asBoolean()).isFalse();
+            JsonNode lastMove = views.getFirst().get("game").get("recent").get("lastMove");
+            assertThat(lastMove.get("auto").asBoolean()).isFalse();
+            assertThat(lastMove.get("action")).as("the move the server applied").isEqualTo(action);
+            for (JsonNode view : views) {
+                JsonNode game = view.get("game");
+                if (kind.equals("double")) {
+                    assertThat(game.get("doubler").asString()).isEqualTo(toAct);
+                    assertThat(game.get("toAct").size()).as("both doubled seats").isEqualTo(2);
+                } else if (kind.equals("redouble")) {
+                    assertThat(game.get("phase").asString()).as("a redouble ends the bidding").isEqualTo("PLAYING");
+                    assertThat(game.get("contract").get("level").asString()).isEqualTo("REDOUBLED");
+                } else if (action.has("declaration")) {
+                    JsonNode last = game.get("declarations").get(declared);
+                    assertThat(last.get("seat").asString()).isEqualTo(toAct);
+                    assertThat(last.get("declaration")).isEqualTo(action.get("declaration"));
+                }
+            }
+            doubled |= kind.equals("double");
+            redoubled |= kind.equals("redouble");
+            declared += action.has("declaration") ? 1 : 0;
         }
 
         assertThat(declarationRefused).isTrue();
+        assertThat(doubled).as("the first bid doubled over the wire").isTrue();
+        assertThat(redoubled).as("then redoubled over the wire").isTrue();
+        // A declared card depends on the deal (a trump king and queen in one hand); when there was one, it was checked.
+        for (JsonNode view : views) {
+            assertThat(view.get("game").get("declarations").size()).isEqualTo(declared);
+        }
         assertThat(autoMoves).as("at least the last trick goes out on its own").isGreaterThanOrEqualTo(3);
         JsonNode score = views.getFirst().get("game").get("score");
         String dealer = views.getFirst().get("game").get("dealer").asString();

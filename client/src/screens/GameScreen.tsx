@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { commandFor } from '../actionCommand';
 import { connection } from '../connection';
 import {
   actionText,
@@ -83,28 +84,7 @@ export function GameScreen({ view, seat, game, error, onAction }: GameScreenProp
 
   function send(action: LegalAction) {
     onAction();
-    const base = { tableId: view.tableId, seat };
-    switch (action.kind) {
-      case 'pass':
-        connection.send({ type: 'pass', ...base });
-        return;
-      case 'bid':
-        connection.send({ type: 'placeBid', ...base, value: action.value, trump: action.trump });
-        return;
-      case 'double':
-        connection.send({ type: 'double', ...base });
-        return;
-      case 'redouble':
-        connection.send({ type: 'redouble', ...base });
-        return;
-      case 'playCard':
-        connection.send(
-          action.declaration === undefined
-            ? { type: 'playCard', ...base, card: action.card }
-            : { type: 'playCard', ...base, card: action.card, declaration: action.declaration },
-        );
-        return;
-    }
+    connection.send(commandFor(action, view.tableId, seat));
   }
 
   const playable = new Set(

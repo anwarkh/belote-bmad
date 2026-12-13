@@ -125,3 +125,34 @@ The engine offers a declaring trump king or queen twice: plain and declared. Bot
 
 **Manual checks:**
 - Four isolated browser contexts on https://localhost play a doubled then redoubled deal, and a deal with belote-rebelote declared, one of them at 360 px.
+
+## Code Review
+
+### 2026-12-13
+
+**Code review complete.** 0 `decision-needed` (1 résolu : rejeté), 4 `patch`, 0 `defer`, 12 rejected. Lenses: blind-hunter, edge-case-hunter, verification-gap, intent-alignment (none failed).
+
+- [x] [Review][Patch] Aucun test WebSocket ne montre un contre, un surcontre ou une carte annoncée acceptés par une vraie table : les branches `DoubleBid`, `RedoubleBid` et `PlayCard` avec `declaration` de `onCommand` ne sont vérifiées que contre une table inconnue [server/src/main/java/belote/adapters/ws/GameWebSocketHandler.java:206]
+- [x] [Review][Patch] Le client ne teste ni les libellés (`declarationMark`, `levelText`, `declarationButtonText`, `actionText` des nouvelles actions) ni la commande envoyée pour une action annoncée : sortir de `GameScreen.send` la construction de la commande dans une fonction pure, et tester les deux [client/src/screens/GameScreen.tsx:84]
+- [x] [Review][Patch] Le README dit « Un contre ou un surcontre non offert est `ILLEGAL_BID` », mais pendant le jeu le moteur répond `WRONG_PHASE` [protocol/README.md:154]
+- [x] [Review][Patch] La Javadoc de `PlayerView` `@param declarations` se termine par une phrase coupée (« once the rebelote is ») [server/src/main/java/belote/domain/PlayerView.java:17]
+
+**Patches appliqués (2026-12-13) :**
+- La donne de `GameWebSocketTest.fourConnections…` contre la première enchère puis la surcontre, et joue annoncée toute carte offerte annoncée, le tout par le JSON du protocole. Le test vérifie `lastMove.action`, `doubler`, les deux sièges contrés dans `toAct`, le contrat `REDOUBLED`, et `declarations`. Une carte annoncée dépend de la donne, aussi n'est-elle vérifiée que si la donne en offre une. Le test passe sur trois donnes au hasard et échoue si `RedoubleBid` est traduit en `Action.Double`.
+- `client/src/actionCommand.ts` (`commandFor`) construit la commande d'une action légale ; `GameScreen` s'en sert. Tests : `actionCommand.test.ts` et `labels.test.ts`.
+- Le README précise `WRONG_PHASE` pendant le jeu, et la phrase de la Javadoc de `PlayerView` est complétée.
+- `mvn -q verify`, `npm test` (229), `typecheck` et `build` passent.
+
+**Rejected**
+- decision (humain, 2026-12-13) — Une belote perdue d'un clic : laissé tel quel. Annoncer est un choix du joueur, et le bouton « Belote — R♥ » est visible au-dessus de la main.
+- false — Le détail de la donne ne montrerait pas le niveau du contrat : son titre `lineText` le dit déjà (« Contrat contré réussi », « Contrat surcontré chuté »).
+- false — `assertDeclarationRefusals` serait instable si le chrono jouait entre l'envoi et la lecture : le chrono vaut `Timing.TURN_MS` (15 s) et le refus arrive tout de suite.
+- false — Le test de la table ne vérifierait pas que le preneur peut aussi surcontrer : la règle est celle du moteur, couverte par `DoubleAndCapotTest`.
+- false — Le test WebSocket supposerait à tort qu'une action seule est toujours forcée : `Engine.forcedSeat` compte `legalActions`, où une carte annonçable apparaît deux fois.
+- low — `"declaration": null` ferait rejeter la vue par le client : déjà rejeté à la passe 1, le serveur n'émet jamais `null` (`NON_NULL`).
+- low — `assertDeclarationRefusals` ne vérifie pas que les trois autres ne reçoivent pas de vue : `reject` ne fait qu'appeler `sink.rejected`, sans aucune diffusion.
+- low — Le joueur qui a surcontré n'est jamais nommé, et celui qui a contré ne l'est plus pendant le jeu : il faudrait ajouter de l'interface, pour un manque mineur.
+- low — La conversion `Declaration.valueOf(...)` est écrite dans `GameWebSocketHandler` et non dans un helper de `TableViews` : aucun tort concret.
+- low — `recent.belote` fait doublon avec `declarations` : le retirer touche le protocole et les fixtures. À voir au refactor sweep (3.10).
+- low — Pas de fixture pour la vue du camp qui a contré : la forme est la même que celle des autres vues, déjà couverte.
+- low — L'intention « who declared » se lit de deux façons (qui a contré, qui a annoncé) : le diff couvre les deux.
