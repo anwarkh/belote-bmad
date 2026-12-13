@@ -6,3 +6,6 @@ target/
 belote.db*
 .idea/
 *.iml
+
+# Détails d infrastructure, gardés hors dépôt
+deploy/private/
