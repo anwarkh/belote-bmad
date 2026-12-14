@@ -1,5 +1,6 @@
 {
   "type": "rejected",
   "cmdId": "c-3",
-  "code": "ALREADY_SEATED"
+  "code": "ALREADY_SEATED",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA"
 }

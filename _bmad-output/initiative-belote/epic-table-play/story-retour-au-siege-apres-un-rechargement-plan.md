@@ -3,14 +3,14 @@ title: 'Retour au siège après un rechargement'
 type: 'feature'
 ticket: '7'
 created: '2026-12-13'
-status: 'draft'
-baseline_revision: ''
+status: 'built'
+baseline_revision: 'ccf20550fc55425eb4b5c1bb6e8bbd44cba7fda7'
 route: 'full'
 route_source: 'auto'
 risk: 'medium'
-review: ''
-review_source: ''
-lenses_ran: []
+review: 'quick'
+review_source: 'pinned'
+lenses_ran: ['quick']
 review_loop_iteration: 0
 context:
   - '{project-root}/protocol/README.md'
@@ -66,12 +66,12 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `server/.../app/lobby/*`, `TableViewSink.java` -- `welcome` and `ALREADY_SEATED` carry the session's table.
-- [ ] `server/.../adapters/ws/**` -- the DTO fields and call sites.
-- [ ] `protocol/fixtures/*`, `protocol/README.md` -- the new and changed shapes.
-- [ ] `server/src/test/**` -- lobby tests for each `welcome` and `ALREADY_SEATED` row. Add one WS test with four seats mid-deal: one seat's connection closes, a new connection sends `hello` with the same token, gets `welcome` with `tableId`, then sends `openTable`. Its `tableView` must match the other seats' latest views on `version`, seats, trick and `toAct`, and hold the same hand as before the close.
-- [ ] `client/src/{protocol,connection,store}.ts` + tests -- parse, store and clear `seatedTableId`.
-- [ ] `client/src/screens/HomeScreen.tsx`, `labels.ts` -- « Retourner à votre table » when `seatedTableId` is set; « Créer une table » otherwise.
+- [x] `server/.../app/lobby/*`, `TableViewSink.java` -- `welcome` and `ALREADY_SEATED` carry the session's table.
+- [x] `server/.../adapters/ws/**` -- the DTO fields and call sites.
+- [x] `protocol/fixtures/*`, `protocol/README.md` -- the new and changed shapes.
+- [x] `server/src/test/**` -- lobby tests for each `welcome` and `ALREADY_SEATED` row. Add one WS test with four seats mid-deal: one seat's connection closes, a new connection sends `hello` with the same token, gets `welcome` with `tableId`, then sends `openTable`. Its `tableView` must match the other seats' latest views on `version`, seats, trick and `toAct`, and hold the same hand as before the close.
+- [x] `client/src/{protocol,connection,store}.ts` + tests -- parse, store and clear `seatedTableId`.
+- [x] `client/src/screens/HomeScreen.tsx`, `labels.ts` -- « Retourner à votre table » when `seatedTableId` is set; « Créer une table » otherwise.
 
 **Acceptance Criteria:**
 - Given four isolated browser contexts mid-deal, when one reloads `/t/{id}`, then it shows the same seat, hand and trick as before, and the other three see no change.
@@ -91,3 +91,9 @@ A session expires after `SESSION_TTL_MS` (60 s) offline, but today its seat and 
 
 **Manual checks:**
 - Two isolated contexts, one at 360 px: reload mid-deal, then open `/` in a new tab of the same profile and click « Retourner à votre table ».
+
+## Review Triage Log
+
+| # | Lens | Finding | Verdict | Evidence | Route |
+|---|---|---|---|---|---|
+| 1 | quick | A stale `seatedTableId` traps the home screen: `TABLE_FULL` on its `openTable`, or a watcher view of it, sends the player home without clearing it, so « Créer une table » stays hidden until a new `welcome` | medium | `connection.ts` clears only on `UNKNOWN_TABLE`; `tableReaction.ts` sends home on `TABLE_FULL` too; `store.ts` watcher branch never touches `seatedTableId`. A `tableExit LEFT` reaches only the connection that left, so another tab keeps the old table | patch |

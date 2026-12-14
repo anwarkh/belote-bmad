@@ -45,6 +45,7 @@ class FixturesRoundTripTest {
             Map.entry("hello.json", Hello.class),
             Map.entry("hello-with-token.json", Hello.class),
             Map.entry("welcome.json", Welcome.class),
+            Map.entry("welcome-seated.json", Welcome.class),
             Map.entry("ping.json", Ping.class),
             Map.entry("rejected.json", Rejected.class),
             Map.entry("rejected-pseudo-taken.json", Rejected.class),

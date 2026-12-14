@@ -12,7 +12,43 @@ describe('store', () => {
       watcherView: null,
       connectionStatus: 'connecting',
       notice: null,
+      seatedTableId: null,
     });
+  });
+
+  it('sets the seated table, notifies a change once, and clears it', () => {
+    const store = createStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.setSeatedTableId('t-1');
+    store.setSeatedTableId('t-1');
+    expect(store.getSnapshot().seatedTableId).toBe('t-1');
+    expect(listener).toHaveBeenCalledOnce();
+
+    store.setSeatedTableId(null);
+    expect(store.getSnapshot().seatedTableId).toBeNull();
+  });
+
+  it('a seat view makes its table the seated one; a watcher view does not', () => {
+    const store = createStore();
+    store.applyTableView(null, view(1, 'watched'));
+    expect(store.getSnapshot().seatedTableId).toBeNull();
+
+    store.applyTableView('S', view(2, 'mine'));
+    expect(store.getSnapshot().seatedTableId).toBe('mine');
+    store.clearTableViews();
+    expect(store.getSnapshot().seatedTableId).toBe('mine');
+  });
+
+  it('a watcher view of the seated table clears it; of another table, it does not', () => {
+    const store = createStore();
+    store.setSeatedTableId('mine');
+
+    store.applyTableView(null, view(1, 'other'));
+    expect(store.getSnapshot().seatedTableId).toBe('mine');
+    store.applyTableView(null, view(2, 'mine'));
+    expect(store.getSnapshot().seatedTableId).toBeNull();
   });
 
   it('takes a first view and notifies subscribers', () => {

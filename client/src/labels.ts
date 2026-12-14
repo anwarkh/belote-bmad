@@ -56,6 +56,10 @@ export const EXIT_TEXT: Record<ExitReason, string> = {
   CANCELLED: 'La partie a été annulée : plus personne ne jouait.',
 };
 
+/** The home screen of a session seated at a table (entry 7): its text, and the button back to that table. */
+export const SEATED_HOME_TEXT = 'Vous êtes assis à une table.';
+export const RETURN_TO_TABLE = 'Retourner à votre table';
+
 /** Refusals that send the player home with their text: the table is full, or gone (entry 6). */
 export const SENDS_HOME: readonly RejectionCode[] = ['TABLE_FULL', 'UNKNOWN_TABLE'];
 

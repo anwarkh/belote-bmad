@@ -11,4 +11,7 @@ public interface CreateTableReply {
 
     /** The command is refused with a protocol {@code code}; nothing changed. */
     void rejected(String cmdId, String code);
+
+    /** Refused {@code ALREADY_SEATED}: the session already holds {@code tableId}. Nothing changed. */
+    void alreadySeated(String cmdId, String tableId);
 }

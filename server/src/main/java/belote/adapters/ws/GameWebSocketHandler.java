@@ -72,6 +72,7 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
 
     static final String BAD_MESSAGE = "BAD_MESSAGE";
     static final String UNKNOWN_TABLE = LobbyActor.UNKNOWN_TABLE;
+    static final String ALREADY_SEATED = TableActor.ALREADY_SEATED;
     private static final int SEND_TIME_LIMIT_MS = 5_000;
     private static final int SEND_BUFFER_LIMIT_BYTES = 256 * 1024;
 
@@ -272,9 +273,9 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         }
 
         @Override
-        public void welcome(String sessionToken) {
+        public void welcome(String sessionToken, String tableId) {
             if (connection.welcomed(sessionToken)) {
-                send(connection, new Welcome(sessionToken));
+                send(connection, new Welcome(sessionToken, tableId));
                 log.atInfo().addKeyValue("connId", connection.id).log("hello accepted");
             } else {
                 // Closed while the hello was in flight: the lobby must still learn that this connection is gone.
@@ -308,6 +309,11 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         public void rejected(String cmdId, String code) {
             send(connection, new Rejected(cmdId, code));
         }
+
+        @Override
+        public void alreadySeated(String cmdId, String tableId) {
+            send(connection, new Rejected(cmdId, ALREADY_SEATED, tableId));
+        }
     }
 
     /** {@link TableViewSink} of one connection: called on a table's or the lobby's thread. */
@@ -327,6 +333,11 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         @Override
         public void rejected(String cmdId, String code) {
             send(connection, new Rejected(cmdId, code));
+        }
+
+        @Override
+        public void alreadySeated(String cmdId, String tableId) {
+            send(connection, new Rejected(cmdId, ALREADY_SEATED, tableId));
         }
 
         @Override

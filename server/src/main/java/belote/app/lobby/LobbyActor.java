@@ -121,8 +121,9 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             create.reply().rejected(create.cmdId(), BAD_MESSAGE);
             return;
         }
-        if (tableByToken.containsKey(session.token)) {
-            create.reply().rejected(create.cmdId(), TableActor.ALREADY_SEATED); // one table per session (AD-8)
+        String held = tableByToken.get(session.token);
+        if (held != null) {
+            create.reply().alreadySeated(create.cmdId(), held); // one table per session (AD-8)
             return;
         }
         String tableId = tableIds.get();
@@ -170,9 +171,10 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             take.sink().rejected(take.cmdId(), UNKNOWN_TABLE);
             return;
         }
-        if (tableByToken.containsKey(session.token)) {
+        String held = tableByToken.get(session.token);
+        if (held != null) {
             // One table per session (AD-8), whether it is this one or another; leaving the table releases it.
-            take.sink().rejected(take.cmdId(), TableActor.ALREADY_SEATED);
+            take.sink().alreadySeated(take.cmdId(), held);
             return;
         }
         tableByToken.put(session.token, take.tableId());
@@ -191,7 +193,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             known.version++; // any pending expiry timer is now stale
             log.atInfo().addKeyValue("connId", hello.connId())
                     .log(wasOffline ? "ConnectionRestored" : "session connection added");
-            hello.reply().welcome(known.token);
+            hello.reply().welcome(known.token, tableByToken.get(known.token));
             return;
         }
         String pseudo = hello.pseudo().strip();
@@ -209,7 +211,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         sessionsByPseudoKey.put(key, session);
         log.atInfo().addKeyValue("connId", hello.connId()).addKeyValue("recreated", recreated)
                 .log("session created");
-        hello.reply().welcome(token);
+        hello.reply().welcome(token, tableByToken.get(token)); // a recreated token may still hold a seat
     }
 
     private void onConnectionLost(ConnectionLost lost) {

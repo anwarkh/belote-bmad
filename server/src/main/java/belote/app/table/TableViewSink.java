@@ -13,6 +13,14 @@ public interface TableViewSink {
     void rejected(String cmdId, String code);
 
     /**
+     * A command sent through this connection is refused {@code ALREADY_SEATED}: its session already holds table
+     * {@code tableId}, named in the refusal so the client can go back to it. Nothing changed.
+     */
+    default void alreadySeated(String cmdId, String tableId) {
+        rejected(cmdId, TableActor.ALREADY_SEATED);
+    }
+
+    /**
      * A {@code Watch} of this connection is refused by table {@code tableId} ({@code TABLE_FULL}, or
      * {@code UNKNOWN_TABLE} once closed): the connection does not follow that table. Sent as a plain refusal.
      */

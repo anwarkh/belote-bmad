@@ -14,8 +14,9 @@ Les identifiants du protocole sont en anglais.
 | `hello.json` | client → serveur | `{ type: "hello", pseudo, sessionToken?, watchSeats: Seat[] }` — sans jeton (première visite) |
 | `hello-with-token.json` | client → serveur | `hello` présentant un `sessionToken` déjà émis |
 | `ping.json` | client ↔ serveur | `{ type: "ping" }` — battement (AD-9), aucune réponse attendue |
-| `welcome.json` | serveur → client | `{ type: "welcome", sessionToken }` |
-| `rejected.json` | serveur → client | `{ type: "rejected", cmdId?, code }` — `cmdId` est absent quand le message refusé n'en portait pas (ex. `hello`) |
+| `welcome.json` | serveur → client | `{ type: "welcome", sessionToken, tableId? }` — ici sans `tableId` : la session n'est assise nulle part |
+| `welcome-seated.json` | serveur → client | `welcome` d'une session assise : `tableId` nomme sa table (entrée 7) |
+| `rejected.json` | serveur → client | `{ type: "rejected", cmdId?, code, tableId? }` — `cmdId` est absent quand le message refusé n'en portait pas (ex. `hello`) ; `tableId` n'accompagne que `ALREADY_SEATED` (entrée 7) |
 | `rejected-pseudo-taken.json` | serveur → client | `rejected` d'un `hello` dont le pseudo est déjà tenu par une autre session (`PSEUDO_TAKEN`) |
 
 - `Seat` vaut `"N" | "E" | "S" | "W"`.
@@ -60,7 +61,7 @@ Les identifiants du protocole sont en anglais.
 | `table-view-pause-deal-score.json` | serveur → client | la même donne, pendant l'affichage du décompte : `pause: "dealScore"` (entrée 3) |
 | `table-view-game-over.json` | serveur → client | `tableView` d'une partie terminée, après ses deux pauses : `phase: "GAME_OVER"`, sans `pause` (entrée 3) |
 | `table-view-auto-played.json` | serveur → client | `tableView` juste après un coup joué par la table : `recent.lastMove.auto: true` (entrée 2) |
-| `rejected-<code>.json` | serveur → client | `{ type: "rejected", cmdId, code }`, un fichier par code ci-dessous |
+| `rejected-<code>.json` | serveur → client | `{ type: "rejected", cmdId, code }`, un fichier par code ci-dessous ; `rejected-already-seated.json` porte aussi `tableId` (entrée 7) |
 
 - **Commandes :** toute commande de table porte `cmdId` (choisi par le client) ; les commandes d'un siège portent aussi
   `tableId` et `seat` (AD-13). Elles ne sont acceptées qu'après `welcome`, sinon `rejected BAD_MESSAGE`, de même
@@ -88,7 +89,8 @@ Les identifiants du protocole sont en anglais.
   - `UNKNOWN_TABLE` : aucune table ne porte ce `tableId`, ou elle vient de fermer (entrée 6) ;
   - `TABLE_FULL` : `openTable` d'une table dont les quatre sièges sont tenus par d'autres sessions (entrée 6) ;
   - `SEAT_TAKEN` : le siège est déjà pris ;
-  - `ALREADY_SEATED` : la session est déjà assise, à cette table ou à une autre ;
+  - `ALREADY_SEATED` : la session est déjà assise, à cette table ou à une autre ; le refus nomme sa table dans
+    `tableId` (entrée 7) ;
   - `NOT_YOUR_SEAT` : le siège n'est pas lié à la session ;
   - `GAME_STARTED` : Prêt, changement de siège ou départ alors que la partie a commencé ;
   - `NO_GAME` : action de jeu avant le début de la partie ;
@@ -191,3 +193,24 @@ Les identifiants du protocole sont en anglais.
 - **Lien refusé :** `openTable` d'une table pleine d'autres sessions reçoit `TABLE_FULL` (une session assise à sa
   table pleine la rouvre normalement) ; d'une table inconnue, `UNKNOWN_TABLE`. Dans les deux cas le client revient à
   l'accueil : « Cette table est complète. » ou « Cette table n'existe pas ou plus. ».
+
+## Retour au siège (epic 3, entrée 7)
+
+| Fixture | Sens | Forme |
+| --- | --- | --- |
+| `welcome-seated.json` | serveur → client | `{ type: "welcome", sessionToken, tableId }` — la session est assise à `tableId` |
+| `rejected-already-seated.json` | serveur → client | `{ type: "rejected", cmdId, code: "ALREADY_SEATED", tableId }` |
+
+- **Le siège suit le jeton (AD-7) :** une session assise qui revient sur une nouvelle connexion, `hello` avec son jeton
+  puis `openTable`, retrouve la vue de son siège à la `version` courante, avec sa main. Les autres connexions ne
+  reçoivent rien de neuf.
+- **`welcome.tableId`** nomme la table où la session est assise, ou réservée le temps d'un `takeSeat` en cours. Il est
+  absent pour une session assise nulle part ou neuve. Un jeton inconnu recréé (après expiration) garde la table que ce
+  jeton tenait encore.
+- **`ALREADY_SEATED`** (`createTable` ou `takeSeat` d'une session déjà assise) porte `tableId`, la table que la
+  session tient déjà.
+- **Côté client :** le client retient cette table. L'accueil propose alors « Retourner à votre table » (vers
+  `/t/{tableId}`) à la place de « Créer une table ». Un `tableExit` de cette table l'oublie. Une table retenue qui a
+  disparu mène au chemin `UNKNOWN_TABLE` habituel : retour à l'accueil avec le message.
+- **Hors périmètre :** `hello.watchSeats` reste `[]` et ignoré (entrée 9) ; pas de déduplication par `cmdId`
+  (AD-14), pas de pause de reconnexion ni de présence par siège (epic 4).

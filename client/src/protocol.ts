@@ -33,6 +33,8 @@ export type Hello = {
 export type Welcome = {
   type: 'welcome';
   sessionToken: string;
+  /** The table this session is seated at (or reserved for); absent when it holds none (entry 7). */
+  tableId?: string;
 };
 
 export type Ping = {
@@ -61,6 +63,8 @@ export type Rejected = {
   type: 'rejected';
   cmdId?: string;
   code: RejectionCode;
+  /** On `ALREADY_SEATED` only: the table this session already holds (entry 7). */
+  tableId?: string;
 };
 
 // --- tables (epic 3, entry 1) ---------------------------------------------------------------------------
@@ -410,14 +414,17 @@ function parseData(data: Record<string, unknown>): Message | null {
         ? { type: 'hello', pseudo, watchSeats }
         : { type: 'hello', pseudo, sessionToken, watchSeats };
     }
-    case 'welcome':
-      return typeof data.sessionToken === 'string' ? { type: 'welcome', sessionToken: data.sessionToken } : null;
+    case 'welcome': {
+      const { sessionToken, tableId } = data;
+      if (typeof sessionToken !== 'string' || !isOptionalString(tableId)) return null;
+      return compact({ type: 'welcome' as const, sessionToken, tableId });
+    }
     case 'ping':
       return { type: 'ping' };
     case 'rejected': {
-      const { cmdId, code } = data;
-      if (!isRejectionCode(code) || !isOptionalString(cmdId)) return null;
-      return cmdId === undefined ? { type: 'rejected', code } : { type: 'rejected', cmdId, code };
+      const { cmdId, code, tableId } = data;
+      if (!isRejectionCode(code) || !isOptionalString(cmdId) || !isOptionalString(tableId)) return null;
+      return compact({ type: 'rejected' as const, cmdId, code, tableId });
     }
     case 'createTable':
       return { type: 'createTable', cmdId: str(data.cmdId) };

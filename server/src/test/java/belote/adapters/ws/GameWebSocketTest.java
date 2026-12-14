@@ -300,7 +300,8 @@ class GameWebSocketTest {
             assertThat(views.get(i).get("seat").asString()).isEqualTo(seats.get(i));
         }
         players.getFirst().send(command("take-seat.json", tableId, "E"));
-        assertThat(players.getFirst().next()).isEqualTo(rejected("rejected-already-seated.json", "c-3"));
+        assertThat(players.getFirst().next())
+                .isEqualTo(rejected("rejected-already-seated.json", "c-3").put("tableId", tableId));
 
         List<JsonNode> views = List.of();
         for (int i = 0; i < 4; i++) {
@@ -472,7 +473,8 @@ class GameWebSocketTest {
 
         // A seated creator cannot create another table.
         creator.send(command("create-table.json", null, null));
-        assertThat(creator.next()).isEqualTo(rejected("rejected-already-seated.json", "c-1"));
+        assertThat(creator.next())
+                .isEqualTo(rejected("rejected-already-seated.json", "c-1").put("tableId", tableId));
 
         ObjectNode change = (ObjectNode) MAPPER.readTree(command("change-seat.json", tableId, "S"));
         change.put("to", "E");
@@ -502,6 +504,126 @@ class GameWebSocketTest {
         // The leavers are free again.
         mover.send(command("create-table.json", null, null));
         assertThat(mover.next().get("type").asString()).isEqualTo("tableCreated");
+    }
+
+    /**
+     * Entry 7: a seated session whose connection closes mid-deal comes back on a new connection with its token. Its
+     * {@code welcome} names its table, and its {@code openTable} brings back its seat at the current version, with
+     * the same hand as before, the same state as the other seats, which get nothing new.
+     */
+    @Test
+    void aSeatReconnectingMidDealGetsBackItsSeatHandAndTheCurrentState() throws Exception {
+        List<String> seats = List.of("N", "E", "S", "W");
+        List<Client> players = new ArrayList<>();
+        List<String> tokens = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Client player = connect();
+            player.keepAlive = true;
+            player.send(hello("hello.json", uniquePseudo()));
+            JsonNode welcome = player.next();
+            assertThat(welcome.has("tableId")).as("a free session is named no table").isFalse();
+            tokens.add(welcome.get("sessionToken").asString());
+            players.add(player);
+        }
+        players.getFirst().send(command("create-table.json", null, null));
+        String tableId = players.getFirst().next().get("tableId").asString();
+        for (Client player : players) {
+            player.send(command("open-table.json", tableId, null));
+            player.next();
+        }
+        for (int i = 1; i < 4; i++) {
+            players.get(i).send(command("take-seat.json", tableId, seats.get(i)));
+            nextViews(players);
+        }
+        List<JsonNode> views = List.of();
+        for (int i = 0; i < 4; i++) {
+            players.get(i).send(command("set-ready.json", tableId, seats.get(i)));
+            views = nextViews(players);
+        }
+
+        // Mid-deal: one bid, passes until the play, then one card on the table.
+        boolean bidPlaced = false;
+        boolean cardPlayed = false;
+        int moves = 0;
+        while (!cardPlayed) {
+            assertThat(moves++).isLessThan(20);
+            String toAct = views.getFirst().get("game").get("toAct").get(0).asString();
+            int actor = seats.indexOf(toAct);
+            JsonNode legal = views.get(actor).get("game").get("legalActions");
+            if (legal.size() == 1) {
+                views = nextViews(players); // played by the table at once
+                continue;
+            }
+            String wanted = "PLAYING".equals(views.getFirst().get("game").get("phase").asString()) ? "playCard"
+                    : bidPlaced ? "pass" : "bid";
+            JsonNode action = null;
+            for (JsonNode candidate : legal) {
+                if (action == null && candidate.get("kind").asString().equals(wanted)
+                        && !candidate.has("declaration")) {
+                    action = candidate;
+                }
+            }
+            assertThat(action).as("a %s among %s", wanted, legal).isNotNull();
+            ObjectNode play = (ObjectNode) MAPPER.readTree(fixture(switch (wanted) {
+                case "bid" -> "place-bid.json";
+                case "pass" -> "pass.json";
+                default -> "play-card.json";
+            }));
+            play.put("tableId", tableId).put("seat", toAct).put("cmdId", "m-" + moves);
+            if (action.has("value")) {
+                play.put("value", action.get("value").asInt()).put("trump", action.get("trump").asString());
+            }
+            if (action.has("card")) {
+                play.put("card", action.get("card").asString());
+            }
+            players.get(actor).send(MAPPER.writeValueAsString(play));
+            views = nextViews(players);
+            bidPlaced |= wanted.equals("bid");
+            cardPlayed = wanted.equals("playCard");
+        }
+        // Forced cards that follow are played by the table at once: wait until a seat has a choice.
+        while (true) {
+            String toAct = views.getFirst().get("game").get("toAct").get(0).asString();
+            if (views.get(seats.indexOf(toAct)).get("game").get("legalActions").size() > 1) {
+                break;
+            }
+            views = nextViews(players);
+        }
+        assertThat(views.getFirst().get("game").get("currentTrick").get("plays").size()).isPositive();
+
+        int south = 2;
+        JsonNode before = views.get(south);
+        players.get(south).session.close();
+        players.get(south).closed.get(5, TimeUnit.SECONDS);
+
+        Client back = connect();
+        back.keepAlive = true;
+        back.send(hello("hello-with-token.json", uniquePseudo(), tokens.get(south)));
+        JsonNode welcome = back.next();
+        assertThat(welcome).isEqualTo(((ObjectNode) MAPPER.readTree(fixture("welcome-seated.json")))
+                .put("sessionToken", tokens.get(south)).put("tableId", tableId));
+        back.send(command("open-table.json", tableId, null));
+        JsonNode view = back.next();
+
+        assertThat(view.get("type").asString()).isEqualTo("tableView");
+        assertThat(view.get("seat").asString()).isEqualTo("S");
+        assertThat(view.get("game").get("hand")).as("the same hand").isEqualTo(before.get("game").get("hand"));
+        for (int i = 0; i < 4; i++) {
+            JsonNode other = views.get(i);
+            assertThat(view.get("version")).isEqualTo(other.get("version"));
+            assertThat(view.get("seats")).isEqualTo(other.get("seats"));
+            assertThat(view.get("game").get("currentTrick")).isEqualTo(other.get("game").get("currentTrick"));
+            assertThat(view.get("game").get("toAct")).isEqualTo(other.get("game").get("toAct"));
+        }
+        for (int i = 0; i < 4; i++) {
+            if (i != south) {
+                assertThat(players.get(i).next(300)).as("seat %s sees nothing new", seats.get(i)).isNull();
+            }
+        }
+
+        // Seated, it may not create a table: the refusal names its table.
+        back.send(command("create-table.json", null, null));
+        assertThat(back.next()).isEqualTo(rejected("rejected-already-seated.json", "c-1").put("tableId", tableId));
     }
 
     @Test
@@ -630,7 +752,7 @@ class GameWebSocketTest {
         return MAPPER.writeValueAsString(node);
     }
 
-    private static JsonNode rejected(String fixture, String cmdId) throws IOException {
+    private static ObjectNode rejected(String fixture, String cmdId) throws IOException {
         ObjectNode node = (ObjectNode) MAPPER.readTree(fixture(fixture));
         node.put("cmdId", cmdId);
         return node;
