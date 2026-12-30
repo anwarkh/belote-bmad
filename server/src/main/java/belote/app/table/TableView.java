@@ -18,9 +18,16 @@ import belote.domain.Seat;
  *                        was built (AD-5): never a date, never negative. Empty without a game or a seat to act.
  * @param pause           the display pause on after the eighth trick, if any (AD-5); only with a game, and never
  *                        with turn times
+ * @param test            whether the table is a test table (FR-42), on every view of it
  */
 public record TableView(String tableId, long version, Optional<Seat> seat, List<SeatSummary> seats,
-        Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs, Optional<Pause> pause) {
+        Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs, Optional<Pause> pause, boolean test) {
+
+    /** A view of a real table. */
+    public TableView(String tableId, long version, Optional<Seat> seat, List<SeatSummary> seats,
+            Optional<PlayerView> game, Map<Seat, Long> turnRemainingMs, Optional<Pause> pause) {
+        this(tableId, version, seat, seats, game, turnRemainingMs, pause, false);
+    }
 
     /** Public summary of one seat: who holds it, if anyone, and whether they are ready. */
     public record SeatSummary(Seat seat, Optional<String> pseudo, boolean ready) {

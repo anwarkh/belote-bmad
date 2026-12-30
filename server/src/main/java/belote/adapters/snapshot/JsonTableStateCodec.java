@@ -90,16 +90,16 @@ public final class JsonTableStateCodec implements TableStateCodec {
         return codes.stream().map(Card::parse).toList();
     }
 
-    record TableDto(long version, List<SeatDto> seats, Pause pause, GameDto game) {
+    record TableDto(long version, List<SeatDto> seats, Pause pause, GameDto game, boolean test) {
 
         static TableDto of(TableState state) {
             return new TableDto(state.version(), state.seats().stream().map(SeatDto::of).toList(),
-                    state.pause().orElse(null), orNull(state.game(), GameDto::of));
+                    state.pause().orElse(null), orNull(state.game(), GameDto::of), state.test());
         }
 
         TableState toState() {
             return new TableState(Optional.ofNullable(game).map(GameDto::toState),
-                    seats.stream().map(SeatDto::toState).toList(), Optional.ofNullable(pause), version);
+                    seats.stream().map(SeatDto::toState).toList(), Optional.ofNullable(pause), version, test);
         }
     }
 

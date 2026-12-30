@@ -60,6 +60,15 @@ export const EXIT_TEXT: Record<ExitReason, string> = {
 export const SEATED_HOME_TEXT = 'Vous êtes assis à une table.';
 export const RETURN_TO_TABLE = 'Retourner à votre table';
 
+/** Test mode (entry 9): the seat switcher's label, and the button that takes one more free seat. */
+export const PLAY_AS = 'Jouer :';
+export const TAKE_SEAT = "S'asseoir";
+/** Test mode (entry 9): a held seat is freed with this button; the hint before the game says how seats are held. */
+export const LEAVE_TEST_SEAT = 'Quitter ce siège';
+export const TEST_SEATED_HINT =
+  'La partie commence quand les quatre sièges sont pris et prêts. ' +
+  "Avant, « S'asseoir » ajoute un siège libre et « Quitter ce siège » en libère un.";
+
 /** Refusals that send the player home with their text: the table is full, or gone (entry 6). */
 export const SENDS_HOME: readonly RejectionCode[] = ['TABLE_FULL', 'UNKNOWN_TABLE'];
 

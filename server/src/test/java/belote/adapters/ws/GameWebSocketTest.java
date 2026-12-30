@@ -721,6 +721,72 @@ class GameWebSocketTest {
         assertThat(player.next()).isEqualTo(MAPPER.readTree(fixture("rejected.json")));
     }
 
+    /**
+     * Entry 9: a test table, created with {@code test: true}, lets its seated session take more seats; each of its
+     * views carries {@code test}. A connection whose hello names seats gets the views of the held seats among them,
+     * and the watcher view while the session holds none of them: before E is taken, and once E is freed.
+     */
+    @Test
+    void aTestTableIsPlayedFromSeveralTabsEachFollowingItsSeat() throws Exception {
+        String pseudo = uniquePseudo();
+        Client all = connect();
+        all.send(hello("hello.json", pseudo));
+        String token = all.next().get("sessionToken").asString();
+        all.send(command("create-table-test.json", null, null));
+        String tableId = all.next().get("tableId").asString();
+        all.send(command("open-table.json", tableId, null));
+        JsonNode first = all.next();
+        assertThat(first.get("seat").asString()).isEqualTo("N");
+        assertThat(first.get("test").asBoolean()).isTrue();
+
+        // A tab that follows E only: hello with watchSeats [E].
+        Client east = connect();
+        ObjectNode eastHello = (ObjectNode) MAPPER.readTree(hello("hello-with-token.json", pseudo, token));
+        eastHello.putArray("watchSeats").add("E");
+        east.send(MAPPER.writeValueAsString(eastHello));
+        assertThat(east.next().get("tableId").asString()).isEqualTo(tableId);
+        east.send(command("open-table.json", tableId, null));
+        JsonNode before = east.next();
+        assertThat(before.has("seat")).as("the watcher view while E is not held").isFalse();
+        assertThat(before.get("test").asBoolean()).isTrue();
+        assertThat(east.next(300)).as("N's view is not E's").isNull();
+
+        all.send(command("take-seat.json", tableId, "E"));
+        assertThat(all.next().get("seat").asString()).isEqualTo("N");
+        JsonNode eastView = all.next();
+        assertThat(eastView.get("seat").asString()).isEqualTo("E");
+        assertThat(eastView.get("seats").get(1).get("pseudo").asString()).isEqualTo(pseudo);
+        JsonNode followed = east.next();
+        assertThat(followed.get("seat").asString()).isEqualTo("E");
+        assertThat(followed.get("test").asBoolean()).isTrue();
+        assertThat(east.next(300)).as("only E's view").isNull();
+
+        // E freed: the session stays at the table, and the E tab is told through the watcher view.
+        all.send(command("leave-table.json", tableId, "E"));
+        assertThat(all.next().get("seat").asString()).isEqualTo("N");
+        assertThat(all.next(300)).as("no exit: N is still held").isNull();
+        JsonNode freed = east.next();
+        assertThat(freed.has("seat")).isFalse();
+        assertThat(freed.get("seats").get(1).has("pseudo")).isFalse();
+        all.send(command("take-seat.json", tableId, "E"));
+        assertThat(all.next().get("seat").asString()).isEqualTo("N");
+        assertThat(all.next().get("seat").asString()).isEqualTo("E");
+        assertThat(east.next().get("seat").asString()).isEqualTo("E");
+
+        // Elsewhere, still one table per session.
+        all.send(command("create-table.json", null, null));
+        assertThat(all.next()).isEqualTo(rejected("rejected-already-seated.json", "c-1").put("tableId", tableId));
+
+        // A real table's views carry no test field.
+        Client other = connect();
+        other.send(hello("hello.json", uniquePseudo()));
+        other.next();
+        other.send(command("create-table.json", null, null));
+        String realId = other.next().get("tableId").asString();
+        other.send(command("open-table.json", realId, null));
+        assertThat(other.next().has("test")).isFalse();
+    }
+
     /** The next tableView of each client, in order; none may leak another hand or a seed (AD-6). */
     private static List<JsonNode> nextViews(List<Client> clients) throws InterruptedException {
         return nextViews(clients, 5_000);

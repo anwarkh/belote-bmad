@@ -22,6 +22,7 @@ import belote.app.lobby.LobbyMessage.ConnectionLost;
 import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
 import belote.app.lobby.LobbyMessage.SeatReleased;
+import belote.app.lobby.LobbyMessage.SeatTaken;
 import belote.app.lobby.LobbyMessage.SessionExpired;
 import belote.app.lobby.LobbyMessage.TableClosed;
 import belote.app.lobby.LobbyMessage.TakeSeat;
@@ -47,8 +48,10 @@ import belote.app.table.TableStateCodec;
  * starts each {@link TableActor}, then publishes a new immutable {@link TableDirectory}, read by the WebSocket adapter
  * through {@link #tables()} to route table commands. An arrival at a table reserves the session for that table before
  * the table confirms; a refusal releases it. The creator of a table is seated at N at once, so every table has someone
- * seated from birth. A leave releases the session ({@link SeatReleased}); the table alone decides it is empty and tells
- * {@link TableClosed}, upon which the lobby drops it from the registry, then stops its actor.
+ * seated from birth. Every seat bound is told back ({@link SeatTaken}), which records the session at that table again
+ * if a release reached the lobby after the bind. A leave releases the session ({@link SeatReleased}); the table alone
+ * decides it is empty and tells {@link TableClosed}, upon which the lobby drops it from the registry, then stops its
+ * actor.
  *
  * <p>An expiring session that holds a table is told to that table ({@link TableMessage.SessionExpired}); the lobby
  * never edits seats nor guesses the game phase. Before the game the table frees the seat and answers
@@ -57,9 +60,12 @@ import belote.app.table.TableStateCodec;
  * or the token comes back, the expired session's pseudo stays reserved for its token: a hello from another token
  * with that pseudo is refused {@link #PSEUDO_TAKEN}.
  *
+ * <p>A test table (FR-42) is created by {@link CreateTable#test()} and published as such in the directory. A session
+ * already at its own test table may take more seats there; every other case keeps one table, one seat (AD-8).
+ *
  * <p>Each table created counts {@code created} in the {@link CounterStore} before the table exists (AD-10): if the
- * increment throws, no table is created. The lobby hands the {@link SnapshotStore} and the {@link TableStateCodec} on
- * to every table, which snapshots its own changes (AD-3).
+ * increment throws, no table is created; it is {@code kind = test} for a test table. The lobby hands the
+ * {@link SnapshotStore} and the {@link TableStateCodec} on to every table, which snapshots its own changes (AD-3).
  */
 public final class LobbyActor extends Actor<LobbyMessage> {
 
@@ -145,7 +151,23 @@ public final class LobbyActor extends Actor<LobbyMessage> {
                 tableByToken.remove(released.sessionToken(), released.tableId());
                 dropStaleReservations();
             }
+            case SeatTaken taken -> onSeatTaken(taken);
             case TableClosed closed -> onTableClosed(closed);
+        }
+    }
+
+    /**
+     * A table bound a seat to the session: it holds that table. A release handled after that bind may have dropped the
+     * relation, so it is put back; a session that holds another table is a broken invariant (AD-8), only logged.
+     */
+    private void onSeatTaken(SeatTaken taken) {
+        if (tables.find(taken.tableId()).isEmpty()) {
+            return; // the table closed since: its TableClosed already dropped every relation to it
+        }
+        String held = tableByToken.putIfAbsent(taken.sessionToken(), taken.tableId());
+        if (held != null && !held.equals(taken.tableId())) {
+            log.atWarn().addKeyValue("tableId", taken.tableId()).addKeyValue("heldTableId", held)
+                    .log("seat taken by a session that holds another table");
         }
     }
 
@@ -162,9 +184,15 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         }
         String tableId = tableIds.get();
         // Counted first (AD-10): if the store throws, no table exists and the failure drops the message.
-        stores.counters().increment(CounterIncrement.of(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL));
+        stores.counters().increment(CounterIncrement.of(CounterIncrement.Event.CREATED,
+                create.test() ? CounterIncrement.Kind.TEST : CounterIncrement.Kind.REAL));
         String token = session.token;
         TableEvents events = new TableEvents() {
+            @Override
+            public void seatTaken(String sessionToken) {
+                tell(new SeatTaken(sessionToken, tableId));
+            }
+
             @Override
             public void seatLeft(String sessionToken) {
                 tell(new SeatReleased(sessionToken, tableId));
@@ -176,11 +204,12 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             }
         };
         TableActor table = new TableActor(tableId, token, session.pseudo, events, seeds, clock, scheduler,
-                stores.snapshots(), stores.codec());
+                stores.snapshots(), stores.codec(), create.test());
         tableByToken.put(token, tableId);
         table.start();
-        tables = tables.with(table); // published before the reply, so the creator can open it at once
-        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("tables", tables.size()).log("table created");
+        tables = tables.with(table, create.test()); // published before the reply, so the creator can open it at once
+        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("tables", tables.size())
+                .addKeyValue("test", create.test()).log("table created");
         create.reply().created(create.cmdId(), tableId);
     }
 
@@ -210,8 +239,10 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             return;
         }
         String held = tableByToken.get(session.token);
-        if (held != null) {
-            // One table per session (AD-8), whether it is this one or another; leaving the table releases it.
+        boolean ownTestTable = take.tableId().equals(held) && tables.isTest(held);
+        if (held != null && !ownTestTable) {
+            // One table per session (AD-8), whether it is this one or another; leaving the table releases it. The only
+            // relaxation: several seats at its own test table (FR-42), which the table itself allows.
             take.sink().alreadySeated(take.cmdId(), held);
             return;
         }
