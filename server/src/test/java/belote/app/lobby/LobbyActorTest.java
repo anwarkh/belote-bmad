@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -14,9 +16,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import belote.adapters.snapshot.JsonTableStateCodec;
 import belote.app.ManualClock;
 import belote.app.ManualScheduler;
 import belote.app.Timing;
+import belote.app.store.CounterIncrement;
+import belote.app.store.RecordingStore;
 import belote.app.lobby.LobbyMessage.ConnectionLost;
 import belote.app.lobby.LobbyMessage.CreateTable;
 import belote.app.lobby.LobbyMessage.Hello;
@@ -25,6 +30,9 @@ import belote.app.table.TableActor;
 import belote.app.table.TableMessage;
 import belote.app.table.TableView;
 import belote.app.table.TableViewSink;
+import belote.domain.Action;
+import belote.domain.Phase;
+import belote.domain.PlayerView;
 import belote.domain.Seat;
 
 class LobbyActorTest {
@@ -33,12 +41,14 @@ class LobbyActorTest {
     private final ManualScheduler scheduler = new ManualScheduler(clock);
     private final AtomicInteger tokenCounter = new AtomicInteger();
     private final AtomicInteger tableCounter = new AtomicInteger();
+    private final RecordingStore store = new RecordingStore();
     private LobbyActor lobby;
 
     @BeforeEach
     void start() {
         lobby = new LobbyActor(clock, scheduler, () -> "token-" + tokenCounter.incrementAndGet(),
-                () -> "table-" + tableCounter.incrementAndGet(), () -> 7L);
+                () -> "table-" + tableCounter.incrementAndGet(), () -> 7L,
+                new LobbyActor.Stores(store, store, new JsonTableStateCodec()));
         lobby.start();
     }
 
@@ -71,6 +81,118 @@ class LobbyActorTest {
         assertThat(createTable("c-3", "token-2")).isEqualTo("created:c-3:table-2");
         assertThat(lobby.tables().size()).isEqualTo(2);
         assertThat(createTable("c-4", "unknown")).isEqualTo("rejected:c-4:BAD_MESSAGE");
+    }
+
+    @Test
+    void eachTableCreatedCountsCreatedOnceBeforeTheReply() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+
+        assertThat(createTable("c-1", "token-1")).isEqualTo("created:c-1:table-1");
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(createTable("c-2", "token-1")).isEqualTo("rejected:c-2:ALREADY_SEATED:table-1");
+        assertThat(createTable("c-3", "token-2")).isEqualTo("created:c-3:table-2");
+        assertThat(store.journal()).containsExactly("increment:created/real", "increment:created/real");
+    }
+
+    @Test
+    void aFailedCreatedIncrementCreatesNoTable() throws Exception {
+        hello("conn-1", "Camille", null);
+        store.failNextIncrement();
+
+        BlockingQueue<String> replies = new LinkedBlockingQueue<>();
+        lobby.tell(new CreateTable("c-1", "token-1", new CreateTableReply() {
+            @Override
+            public void created(String id, String tableId) {
+                replies.add("created:" + tableId);
+            }
+
+            @Override
+            public void rejected(String id, String code) {
+                replies.add("rejected:" + code);
+            }
+
+            @Override
+            public void alreadySeated(String id, String tableId) {
+                replies.add("alreadySeated:" + tableId);
+            }
+        }));
+        assertThat(replies.poll(200, TimeUnit.MILLISECONDS)).isNull();
+        assertThat(lobby.tables().size()).isZero();
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL)).isZero();
+
+        // The session holds no table: the next creation goes through.
+        assertThat(createTable("c-2", "token-1")).isEqualTo("created:c-2:table-2");
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+    }
+
+    @Test
+    void aGamePlayedToGameOverCountsCreatedStartedAndFinishedOnceEach() throws Exception {
+        Map<Seat, Recorder> seats = new EnumMap<>(Seat.class);
+        Map<Seat, String> tokens = new EnumMap<>(Seat.class);
+        for (Seat seat : Seat.values()) {
+            String token = hello("conn-" + seat, "P" + seat, null).substring("welcome:".length());
+            tokens.put(seat, token);
+            seats.put(seat, new Recorder());
+        }
+        assertThat(createTable("c-0", tokens.get(Seat.N))).isEqualTo("created:c-0:table-1");
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        for (Seat seat : Seat.values()) {
+            watch(seats.get(seat), "conn-" + seat, tokens.get(seat), "table-1");
+        }
+        long version = 0;
+        for (Seat seat : List.of(Seat.E, Seat.S, Seat.W)) {
+            lobby.tell(new TakeSeat("seat-" + seat, tokens.get(seat), "table-1", seat, seats.get(seat)));
+            awaitViews(seats, ++version);
+        }
+        Map<Seat, TableView> views = Map.of();
+        for (Seat seat : Seat.values()) {
+            table.tell(new TableMessage.SetReady("ready-" + seat, tokens.get(seat), seat, seats.get(seat)));
+            views = awaitViews(seats, ++version);
+        }
+
+        for (int steps = 0; ; steps++) {
+            assertThat(steps).as("steps").isLessThan(5_000);
+            Map<Seat, TableView> current = views;
+            TableView north = current.get(Seat.N);
+            PlayerView game = north.game().orElseThrow();
+            if (north.pause().isPresent()) {
+                scheduler.advance(north.pause().get().durationMs());
+            } else if (game.phase() == Phase.GAME_OVER) {
+                break;
+            } else if (game.toAct().stream()
+                    .noneMatch(seat -> current.get(seat).game().orElseThrow().legalActions().size() == 1)) {
+                Seat seat = game.toAct().iterator().next();
+                PlayerView own = current.get(seat).game().orElseThrow();
+                Action action = own.phase() != Phase.BIDDING ? own.legalActions().getFirst()
+                        : own.bids().isEmpty()
+                                ? own.legalActions().stream().filter(Action.PlaceBid.class::isInstance).findFirst()
+                                        .orElseThrow()
+                                : new Action.Pass(seat);
+                table.tell(new TableMessage.Play("m-" + steps, tokens.get(seat), seat, action, seats.get(seat)));
+            } // else a forced seat: the table plays it on its own
+            views = awaitViews(seats, ++version);
+        }
+
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(store.count(CounterIncrement.Event.STARTED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(store.count(CounterIncrement.Event.FINISHED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(store.totals()).hasSize(3);
+        assertThat(store.snapshot("table-1").orElseThrow().version()).isEqualTo(version);
+    }
+
+    /** The view of {@code version} from each seat's recorder. */
+    private static Map<Seat, TableView> awaitViews(Map<Seat, Recorder> seats, long version)
+            throws InterruptedException {
+        Map<Seat, TableView> views = new EnumMap<>(Seat.class);
+        for (Map.Entry<Seat, Recorder> entry : seats.entrySet()) {
+            Object next = entry.getValue().next();
+            assertThat(next).as("view %d of %s", version, entry.getKey()).isInstanceOf(TableView.class);
+            TableView view = (TableView) next;
+            assertThat(view.version()).as("view of %s", entry.getKey()).isEqualTo(version);
+            views.put(entry.getKey(), view);
+        }
+        return views;
     }
 
     @Test
