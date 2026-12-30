@@ -30,6 +30,7 @@ import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
 import belote.app.table.TableMessage.Leave;
 import belote.app.table.TableMessage.Play;
+import belote.app.table.TableMessage.SessionExpired;
 import belote.app.table.TableMessage.SetReady;
 import belote.app.table.TableMessage.TakeSeat;
 import belote.app.table.TableMessage.Timer;
@@ -1276,6 +1277,75 @@ class TableActorTest {
         table.tell(new Unwatch("conn-0"));
         assertNothingMore(watcher, leaver);
         assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void anExpiredSessionBeforeTheGameFreesItsSeatAndTheOthersKeepTheirReady() throws Exception {
+        Recorder stayer = watch("conn-0", "token-0");
+        stayer.nextView();
+        table.tell(takeSeat("c-0", "token-0", "Dominique", Seat.S, stayer));
+        stayer.nextView();
+        table.tell(new SetReady("c-1", "token-0", Seat.S, stayer));
+        stayer.nextView();
+        Recorder expiring = watch("conn-1", "token-1");
+        expiring.nextView();
+        table.tell(takeSeat("c-2", "token-1", "Camille", Seat.N, expiring));
+        stayer.nextView();
+        TableView before = expiring.nextView();
+
+        // A session seated nowhere changes nothing.
+        table.tell(new SessionExpired("token-9"));
+        table.tell(new SessionExpired("token-1"));
+
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:token-1");
+        assertThat(expiring.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        TableView seen = stayer.nextView();
+        assertThat(seen.version()).isEqualTo(before.version() + 1);
+        assertThat(seen.seats().get(Seat.N.ordinal()).pseudo()).isEmpty();
+        assertThat(seen.seats().get(Seat.S.ordinal()).ready()).isTrue();
+        assertNothingMore(stayer, expiring);
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void theLastExpiredSeatClosesTheTableWhichIgnoresAnyLaterExpiry() throws Exception {
+        Recorder watcher = watch("conn-0", "token-0");
+        watcher.nextView();
+        Recorder expiring = watch("conn-1", "token-1");
+        expiring.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, expiring));
+        watcher.nextView();
+        expiring.nextView();
+
+        table.tell(new SessionExpired("token-1"));
+
+        assertThat(expiring.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        assertThat(watcher.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CLOSED");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:token-1");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+
+        // A closed table ignores an expiry, as every message after close.
+        table.tell(new SessionExpired("token-1"));
+        table.tell(new SessionExpired("token-0"));
+        assertNothingMore(watcher, expiring);
+        assertThat(lobbyEvents).isEmpty();
+    }
+
+    @Test
+    void anExpiredSessionDuringTheGameChangesNothing() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+
+        table.tell(new SessionExpired(token(Seat.E)));
+
+        assertNothingMore(seats.values().toArray(Recorder[]::new));
+        assertThat(lobbyEvents).isEmpty();
+        // The seat is still bound to the token: a return with it gets its seat view, at the same version.
+        Recorder back = watch("conn-e2", token(Seat.E));
+        TableView view = back.nextView();
+        assertThat(view.seat()).contains(Seat.E);
+        assertThat(view.version()).isEqualTo(views.get(Seat.E).version());
+        assertThat(view.game()).isPresent();
     }
 
     @Test

@@ -24,6 +24,7 @@ import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
 import belote.app.table.TableMessage.Leave;
 import belote.app.table.TableMessage.Play;
+import belote.app.table.TableMessage.SessionExpired;
 import belote.app.table.TableMessage.SetReady;
 import belote.app.table.TableMessage.TakeSeat;
 import belote.app.table.TableMessage.Timer;
@@ -64,6 +65,11 @@ import belote.domain.Seat;
  * watcher gets {@code exit CLOSED}, then the lobby is told {@link TableEvents#closed}. From then on the table refuses
  * every message with {@link #UNKNOWN_TABLE} (a {@code TakeSeat} also runs its {@code onRefused}), until the lobby
  * stops it. A table whose four seats are held by other sessions refuses a new watcher with {@link #TABLE_FULL}.
+ *
+ * <p>Expired sessions (entry 11): the lobby tells {@link SessionExpired} when a session that holds this table
+ * expires. Before the game its seat is freed exactly as by a leave, the last one freed closing the table. Once the
+ * game has started, {@code GAME_OVER} included, nothing changes: the seat stays bound to the token, auto-play plays
+ * for it, and a return with that token finds its seat again.
  *
  * <p>Absence (FR-47, AD-14): each {@link SeatState} counts the automatic moves played for it in a row, in the same
  * change as the move: an accepted {@code AutoPlay(TIMEOUT)} adds one, a forced move nothing, an accepted move of the
@@ -154,6 +160,7 @@ public final class TableActor extends Actor<TableMessage> {
             case SetReady ready -> onSetReady(ready);
             case ChangeSeat move -> onChangeSeat(move);
             case Leave leave -> onLeave(leave);
+            case SessionExpired expired -> onSessionExpired(expired);
             case Play play -> onPlay(play);
             case TurnTimeout timeout -> onTurnTimeout(timeout);
             case ForcedPlay forced -> onForcedPlay(forced);
@@ -184,6 +191,7 @@ public final class TableActor extends Actor<TableMessage> {
             case Leave leave -> reject(leave.sink(), leave.cmdId(), UNKNOWN_TABLE);
             case Play play -> reject(play.sink(), play.cmdId(), UNKNOWN_TABLE);
             case Unwatch ignored -> { }
+            case SessionExpired ignored -> { }
             case TurnTimeout ignored -> { }
             case ForcedPlay ignored -> { }
             case DisplayOver ignored -> { }
@@ -262,12 +270,28 @@ public final class TableActor extends Actor<TableMessage> {
             reject(leave.sink(), leave.cmdId(), refusal);
             return;
         }
-        String token = leave.sessionToken();
+        freeSeat(leave.seat(), leave.sessionToken());
+    }
+
+    /** Before the game, the expired session's seat is freed as by a leave; during the game nothing changes. */
+    private void onSessionExpired(SessionExpired expired) {
+        List<Seat> seats = state.seatsOf(expired.sessionToken());
+        if (state.game().isPresent() || seats.isEmpty()) {
+            return;
+        }
+        freeSeat(seats.getFirst(), expired.sessionToken()); // before the game a session holds one seat at most
+    }
+
+    /**
+     * Frees {@code seat}, bound to {@code token}: the lobby is told first, then every connection of {@code token}
+     * gets {@code exit LEFT}, then the others get one view, or {@code exit CLOSED} when nobody is seated any more.
+     */
+    private void freeSeat(Seat seat, String token) {
         events.seatLeft(token);
         List<Watcher> leaving = watchers.values().stream().filter(w -> w.sessionToken().equals(token)).toList();
         watchers.values().removeIf(w -> w.sessionToken().equals(token));
         leaving.forEach(watcher -> watcher.sink().exit(tableId, LEFT));
-        TableState next = state.withSeat(leave.seat(), SeatState.EMPTY);
+        TableState next = state.withSeat(seat, SeatState.EMPTY);
         if (next.noneSeated()) {
             close(next, CLOSED);
         } else {

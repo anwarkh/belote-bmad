@@ -78,6 +78,16 @@ public sealed interface TableMessage {
         }
     }
 
+    /**
+     * Sent by the lobby when the session expired; before the game its seat is freed, as by a {@link Leave}. During
+     * the game nothing changes: the seat stays bound to the token. No sink: nobody waits for a reply.
+     */
+    record SessionExpired(String sessionToken) implements TableMessage {
+        public SessionExpired {
+            Objects.requireNonNull(sessionToken, "sessionToken");
+        }
+    }
+
     /** A player action for {@code seat}, judged by the engine. {@code action.seat()} must be {@code seat}. */
     record Play(String cmdId, String sessionToken, Seat seat, Action action, TableViewSink sink)
             implements TableMessage {

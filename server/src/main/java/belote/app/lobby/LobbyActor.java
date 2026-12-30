@@ -45,6 +45,13 @@ import belote.app.table.TableMessage;
  * the table confirms; a refusal releases it. The creator of a table is seated at N at once, so every table has someone
  * seated from birth. A leave releases the session ({@link SeatReleased}); the table alone decides it is empty and tells
  * {@link TableClosed}, upon which the lobby drops it from the registry, then stops its actor.
+ *
+ * <p>An expiring session that holds a table is told to that table ({@link TableMessage.SessionExpired}); the lobby
+ * never edits seats nor guesses the game phase. Before the game the table frees the seat and answers
+ * {@link SeatReleased}; during the game it keeps the seat, so the token's {@code tableByToken} entry stays and a return
+ * with that token is told its table. Until the lobby forgets that table ({@link SeatReleased}, {@link TableClosed})
+ * or the token comes back, the expired session's pseudo stays reserved for its token: a hello from another token
+ * with that pseudo is refused {@link #PSEUDO_TAKEN}.
  */
 public final class LobbyActor extends Actor<LobbyMessage> {
 
@@ -65,6 +72,8 @@ public final class LobbyActor extends Actor<LobbyMessage> {
     private final Map<String, Session> sessionsByPseudoKey = new HashMap<>();
     /** Session token → the table it is seated at or reserved for. Kept apart from sessions, which may expire. */
     private final Map<String, String> tableByToken = new HashMap<>();
+    /** Pseudo key → the token of an expired session that still holds a table: nobody else may take that pseudo. */
+    private final Map<String, String> reservedPseudos = new HashMap<>();
     /** Written by the lobby's thread only, read by any thread: each value is immutable. */
     private volatile TableDirectory tables = TableDirectory.EMPTY;
 
@@ -110,7 +119,10 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             case SessionExpired expired -> onSessionExpired(expired);
             case CreateTable create -> onCreateTable(create);
             case TakeSeat take -> onTakeSeat(take);
-            case SeatReleased released -> tableByToken.remove(released.sessionToken(), released.tableId());
+            case SeatReleased released -> {
+                tableByToken.remove(released.sessionToken(), released.tableId());
+                dropStaleReservations();
+            }
             case TableClosed closed -> onTableClosed(closed);
         }
     }
@@ -155,6 +167,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         }
         tables = tables.without(closed.tableId());
         tableByToken.values().removeIf(closed.tableId()::equals);
+        dropStaleReservations();
         table.stop();
         log.atInfo().addKeyValue("tableId", closed.tableId()).addKeyValue("tables", tables.size())
                 .log("table removed");
@@ -198,13 +211,17 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         }
         String pseudo = hello.pseudo().strip();
         String key = pseudoKey(pseudo);
-        if (sessionsByPseudoKey.containsKey(key)) {
+        String reservedFor = reservedPseudos.get(key);
+        boolean reservedForOther = reservedFor != null && !reservedFor.equals(hello.sessionToken());
+        if (sessionsByPseudoKey.containsKey(key) || reservedForOther) {
             log.atInfo().addKeyValue("connId", hello.connId()).log("hello rejected: PSEUDO_TAKEN");
             hello.reply().rejected(PSEUDO_TAKEN);
             return;
         }
         boolean recreated = hello.sessionToken() != null;
         String token = recreated ? hello.sessionToken() : tokens.get();
+        // The reserving token is back: the recreated session holds its own pseudo, whatever it brings.
+        reservedPseudos.values().removeIf(token::equals);
         Session session = new Session(token, pseudo, key);
         session.connIds.add(hello.connId());
         sessionsByToken.put(token, session);
@@ -240,7 +257,19 @@ public final class LobbyActor extends Actor<LobbyMessage> {
         }
         sessionsByToken.remove(session.token);
         sessionsByPseudoKey.remove(session.pseudoKey);
-        log.atInfo().log("session expired");
+        String tableId = tableByToken.get(session.token);
+        if (tableId != null) {
+            // Its seat may outlive it (a game in progress): the pseudo stays reserved for the token meanwhile.
+            reservedPseudos.put(session.pseudoKey, session.token);
+            // The table alone decides (AD-1): it frees the seat before the game, through SeatReleased, or keeps it.
+            tables.find(tableId).ifPresent(table -> table.tell(new TableMessage.SessionExpired(session.token)));
+        }
+        log.atInfo().addKeyValue("holdsTable", tableId != null).log("session expired");
+    }
+
+    /** Ends the pseudo reservations of the tokens that no longer hold a table. */
+    private void dropStaleReservations() {
+        reservedPseudos.values().removeIf(token -> !tableByToken.containsKey(token));
     }
 
     private void armExpiry(Session session, long delayMs) {

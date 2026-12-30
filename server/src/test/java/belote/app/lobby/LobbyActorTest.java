@@ -256,6 +256,180 @@ class LobbyActorTest {
     }
 
     @Test
+    void anExpiredSessionBeforeTheGameFreesItsSeatAndItsNextWelcomeNamesNoTable() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        Recorder camille = new Recorder();
+        Recorder dominique = new Recorder();
+        watch(camille, "conn-1", "token-1", "table-1");
+        watch(dominique, "conn-2", "token-2", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-2", "table-1", Seat.S, dominique));
+        camille.next();
+        dominique.next();
+        table.tell(new TableMessage.SetReady("c-3", "token-2", Seat.S, dominique));
+        camille.next();
+        dominique.next();
+
+        expire("token-1", "conn-1");
+
+        assertThat(camille.next()).isEqualTo("exit:table-1:LEFT");
+        TableView seen = (TableView) dominique.next();
+        assertThat(seen.seats().get(Seat.N.ordinal()).pseudo()).isEmpty();
+        assertThat(seen.seats().get(Seat.S.ordinal()).ready()).as("Dominique keeps her Prêt").isTrue();
+        assertThat(lobby.tables().find("table-1")).as("Dominique is still seated").isPresent();
+        // The release is queued before the view goes out, so this hello comes after it.
+        assertThat(hello("conn-3", "Anyone", "token-1")).isEqualTo("welcome:token-1");
+        assertThat(createTable("c-4", "token-1")).isEqualTo("created:c-4:table-2");
+    }
+
+    @Test
+    void thePseudoOfAnExpiredSessionIsFreedWithItsSeatBeforeTheGame() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+        Recorder dominique = new Recorder();
+        watch(dominique, "conn-2", "token-2", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-2", "table-1", Seat.S, dominique));
+        dominique.next();
+
+        expire("token-1", "conn-1");
+        assertThat(((TableView) dominique.next()).seats().get(Seat.N.ordinal()).pseudo()).isEmpty();
+
+        assertThat(hello("conn-3", "Camille", null)).isEqualTo("welcome:token-3");
+    }
+
+    @Test
+    void anExpiryThatEmptiesTheTableClosesItAndTheLobbyRemovesAndStopsIt() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1");
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        Recorder camille = new Recorder();
+        Recorder dominique = new Recorder();
+        watch(camille, "conn-1", "token-1", "table-1");
+        watch(dominique, "conn-2", "token-2", "table-1");
+
+        expire("token-1", "conn-1");
+
+        assertThat(camille.next()).isEqualTo("exit:table-1:LEFT");
+        assertThat(dominique.next()).isEqualTo("exit:table-1:CLOSED");
+        assertThat(table.awaitStopped(Duration.ofSeconds(5))).as("the lobby stops the closed table").isTrue();
+        assertThat(lobby.tables().find("table-1")).isEmpty();
+        assertThat(hello("conn-3", "Camille", null)).isEqualTo("welcome:token-3");
+    }
+
+    @Test
+    void anExpiredSessionSeatedNowhereTellsNoTableAndFreesItsPseudoAtOnce() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-2");
+        Recorder camille = new Recorder();
+        Recorder dominique = new Recorder();
+        watch(camille, "conn-1", "token-1", "table-1");
+        watch(dominique, "conn-2", "token-2", "table-1");
+
+        expire("token-1", "conn-1");
+
+        assertThat(hello("conn-3", "Camille", null)).isEqualTo("welcome:token-3");
+        // Barrier: anything the lobby told the table during the expiry is queued ahead of this watch.
+        watch(new Recorder(), "conn-3", "token-3", "table-1");
+        assertThat(camille.events).isEmpty();
+        assertThat(dominique.events).isEmpty();
+        assertThat(lobby.tables().find("table-1")).isPresent();
+    }
+
+    @Test
+    void anExpiredSessionDuringTheGameKeepsItsSeatAndItsPseudoUntilItsTokenComesBack() throws Exception {
+        List<Recorder> recorders = startAGameOfFour();
+        int armed = scheduler.pendingCount();
+
+        // E (Dominique) closes her tab; the game runs on.
+        expire("token-2", "conn-2", armed + 1);
+        for (Recorder each : recorders) {
+            assertThat(each.next()).as("the first chrono ran out within the TTL").isInstanceOf(TableView.class);
+        }
+        for (int timeouts = 1; timeouts <= 4; timeouts++) {
+            scheduler.advance(Timing.TURN_MS);
+            for (Recorder each : recorders) {
+                assertThat(each.next()).as("auto-play goes on").isInstanceOf(TableView.class);
+            }
+        }
+        assertThat(lobby.tables().find("table-1")).isPresent();
+
+        // Her pseudo stays reserved for her token.
+        assertThat(hello("conn-5", "Dominique", null)).isEqualTo("rejected:PSEUDO_TAKEN");
+        assertThat(hello("conn-6", " dominique ", "other-token")).isEqualTo("rejected:PSEUDO_TAKEN");
+
+        // She comes back with her token, under another pseudo: her seat is still hers, under her first pseudo.
+        assertThat(hello("conn-7", "Zoé", "token-2")).isEqualTo("welcome:token-2@table-1");
+        TableView back = watch(new Recorder(), "conn-7", "token-2", "table-1");
+        assertThat(back.seat()).contains(Seat.E);
+        assertThat(back.game()).isPresent();
+        assertThat(back.seats().get(Seat.E.ordinal()).pseudo()).contains("Dominique");
+
+        // The recreated session holds its own pseudo, and the reserved one is free again.
+        assertThat(hello("conn-8", "zoé", null)).isEqualTo("rejected:PSEUDO_TAKEN");
+        assertThat(hello("conn-9", "Dominique", null)).isEqualTo("welcome:token-5");
+    }
+
+    @Test
+    void aRefusedReturnDuringTheGameKeepsTheReservationOfItsToken() throws Exception {
+        startAGameOfFour();
+        int armed = scheduler.pendingCount();
+        expire("token-2", "conn-2", armed + 1);
+
+        // Back under a pseudo a live session holds: refused, and her own pseudo stays reserved for her token.
+        assertThat(hello("conn-5", "Camille", "token-2")).isEqualTo("rejected:PSEUDO_TAKEN");
+        assertThat(hello("conn-6", "Dominique", null)).isEqualTo("rejected:PSEUDO_TAKEN");
+
+        // Back under her own pseudo: the reservation is hers, so she gets her table.
+        assertThat(hello("conn-7", "Dominique", "token-2")).isEqualTo("welcome:token-2@table-1");
+    }
+
+    /** Four sessions seated N, E, S, W at table-1 and Prêt, every view consumed: the game has started. */
+    private List<Recorder> startAGameOfFour() throws InterruptedException {
+        List<String> pseudos = List.of("Camille", "Dominique", "Eve", "Frank");
+        for (int i = 0; i < 4; i++) {
+            hello("conn-" + (i + 1), pseudos.get(i), null);
+        }
+        createTable("c-1", "token-1");
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        List<Recorder> recorders = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            Recorder recorder = new Recorder();
+            watch(recorder, "conn-" + (i + 1), "token-" + (i + 1), "table-1");
+            recorders.add(recorder);
+            if (i > 0) {
+                lobby.tell(new TakeSeat("s-" + i, "token-" + (i + 1), "table-1", Seat.values()[i], recorder));
+                for (Recorder each : recorders) {
+                    assertThat(each.next()).isInstanceOf(TableView.class);
+                }
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            table.tell(new TableMessage.SetReady("r-" + i, "token-" + (i + 1), Seat.values()[i], recorders.get(i)));
+            for (Recorder each : recorders) {
+                assertThat(each.next()).isInstanceOf(TableView.class);
+            }
+        }
+        return recorders;
+    }
+
+    /** The only connection of the session closes, and the TTL runs out with no timer armed but its own. */
+    private void expire(String token, String connId) throws InterruptedException {
+        expire(token, connId, 1);
+    }
+
+    /** As {@link #expire(String, String)}, with {@code pending} timers armed once the expiry timer is. */
+    private void expire(String token, String connId, int pending) throws InterruptedException {
+        lost(token, connId);
+        awaitPendingTimers(pending);
+        scheduler.advance(Timing.SESSION_TTL_MS);
+    }
+
+    @Test
     void firstVisitCreatesASessionWithAFreshToken() throws Exception {
         assertThat(hello("conn-1", "Camille", null)).isEqualTo("welcome:token-1");
     }
