@@ -3,7 +3,7 @@ title: 'Retour au siège après un rechargement'
 type: 'feature'
 ticket: '7'
 created: '2026-12-13'
-status: 'built'
+status: done
 baseline_revision: 'ccf20550fc55425eb4b5c1bb6e8bbd44cba7fda7'
 route: 'full'
 route_source: 'auto'
