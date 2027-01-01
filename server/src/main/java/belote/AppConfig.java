@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import belote.adapters.snapshot.JsonTableStateCodec;
 import belote.adapters.sqlite.SqliteStore;
 import belote.app.Actor;
 import belote.app.Clock;
@@ -32,8 +33,11 @@ import belote.app.store.StoreException;
 @Configuration
 public class AppConfig {
 
-    /** Snapshot schema versions this build can decode. Epic 3 defines what version 1 holds. */
-    static final Set<Integer> SUPPORTED_SNAPSHOT_SCHEMAS = Set.of(1);
+    /**
+     * Snapshot schema versions read back at startup: none, until epic 4 reads the snapshots back and recreates the
+     * tables. Every stored snapshot is then purged at startup, each logged by its {@code tableId}.
+     */
+    static final Set<Integer> SUPPORTED_SNAPSHOT_SCHEMAS = Set.of();
 
     /**
      * Shared by every actor's drain at shutdown. With the web server's 3 s graceful phase
@@ -62,19 +66,21 @@ public class AppConfig {
 
     /**
      * Started on creation. Stopped and drained by the {@link ShutdownSequence}, not by bean destruction, as are the
-     * table actors it creates. It hands the clock and the scheduler on to each table, for its turn timers (AD-5).
+     * table actors it creates. It hands the clock and the scheduler on to each table, for its turn timers (AD-5), and
+     * the store with the JSON codec, for its snapshots (AD-3). The store also counts the tables created (AD-10).
      */
     @Bean
-    public LobbyActor lobbyActor(Clock clock, Scheduler scheduler, LongSupplier gameSeeds) {
-        LobbyActor lobby = new LobbyActor(clock, scheduler, TableIds::newId, gameSeeds);
+    public LobbyActor lobbyActor(Clock clock, Scheduler scheduler, LongSupplier gameSeeds, SqliteStore sqliteStore) {
+        LobbyActor lobby = new LobbyActor(clock, scheduler, TableIds::newId, gameSeeds,
+                new LobbyActor.Stores(sqliteStore, sqliteStore, new JsonTableStateCodec()));
         lobby.start();
         return lobby;
     }
 
     /**
-     * Opened on {@code belote.db-path}. Snapshots are read back once, so unreadable ones are purged; they are only
-     * counted until epic 3 recreates the tables from them. Closed by the {@link ShutdownSequence}; the inferred
-     * {@code close} on destruction is then a no-op.
+     * Opened on {@code belote.db-path}. Snapshots are read back once against {@link #SUPPORTED_SNAPSHOT_SCHEMAS}, empty
+     * until epic 4: every one is purged, and {@code snapshots loaded} logs the purged count. Closed by the
+     * {@link ShutdownSequence}; the inferred {@code close} on destruction is then a no-op.
      */
     @Bean
     public SqliteStore sqliteStore(@Value("${belote.db-path}") String dbPath) {

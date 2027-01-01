@@ -25,11 +25,15 @@ import belote.app.lobby.LobbyMessage.SeatReleased;
 import belote.app.lobby.LobbyMessage.SessionExpired;
 import belote.app.lobby.LobbyMessage.TableClosed;
 import belote.app.lobby.LobbyMessage.TakeSeat;
+import belote.app.store.CounterIncrement;
+import belote.app.store.CounterStore;
+import belote.app.store.SnapshotStore;
 import belote.app.table.TableActor;
 import belote.app.table.TableDirectory;
 import belote.app.table.TableEvents;
 import belote.app.table.TableIds;
 import belote.app.table.TableMessage;
+import belote.app.table.TableStateCodec;
 
 /**
  * Owner of the sessions and of pseudo uniqueness (AD-7, AD-8). A session is bound to its token; connections are only
@@ -52,6 +56,10 @@ import belote.app.table.TableMessage;
  * with that token is told its table. Until the lobby forgets that table ({@link SeatReleased}, {@link TableClosed})
  * or the token comes back, the expired session's pseudo stays reserved for its token: a hello from another token
  * with that pseudo is refused {@link #PSEUDO_TAKEN}.
+ *
+ * <p>Each table created counts {@code created} in the {@link CounterStore} before the table exists (AD-10): if the
+ * increment throws, no table is created. The lobby hands the {@link SnapshotStore} and the {@link TableStateCodec} on
+ * to every table, which snapshots its own changes (AD-3).
  */
 public final class LobbyActor extends Actor<LobbyMessage> {
 
@@ -67,6 +75,7 @@ public final class LobbyActor extends Actor<LobbyMessage> {
     private final Supplier<String> tokens;
     private final Supplier<String> tableIds;
     private final LongSupplier seeds;
+    private final Stores stores;
 
     private final Map<String, Session> sessionsByToken = new HashMap<>();
     private final Map<String, Session> sessionsByPseudoKey = new HashMap<>();
@@ -77,23 +86,36 @@ public final class LobbyActor extends Actor<LobbyMessage> {
     /** Written by the lobby's thread only, read by any thread: each value is immutable. */
     private volatile TableDirectory tables = TableDirectory.EMPTY;
 
+    /** The stores the lobby counts in and hands on to its tables, and the encoding of the tables' snapshots. */
+    public record Stores(CounterStore counters, SnapshotStore snapshots, TableStateCodec codec) {
+
+        public Stores {
+            Objects.requireNonNull(counters, "counters");
+            Objects.requireNonNull(snapshots, "snapshots");
+            Objects.requireNonNull(codec, "codec");
+        }
+    }
+
     /**
      * @param tableIds draws the id of each new table
      * @param seeds    draws the seed of each new game, handed to every table
+     * @param stores   counts {@code created}, and is handed to every table for its snapshots
      */
-    public LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tableIds, LongSupplier seeds) {
-        this(clock, scheduler, SessionTokens::newToken, tableIds, seeds);
+    public LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tableIds, LongSupplier seeds,
+            Stores stores) {
+        this(clock, scheduler, SessionTokens::newToken, tableIds, seeds, stores);
     }
 
-    LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tokens) {
+    LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tokens, Stores stores) {
         this(clock, scheduler, tokens, TableIds::newId, () -> {
             throw new IllegalStateException("no seed supplier");
-        });
+        }, stores);
     }
 
     LobbyActor(Clock clock, Scheduler scheduler, Supplier<String> tokens, Supplier<String> tableIds,
-            LongSupplier seeds) {
+            LongSupplier seeds, Stores stores) {
         super("lobby");
+        this.stores = Objects.requireNonNull(stores, "stores");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.tokens = Objects.requireNonNull(tokens, "tokens");
@@ -139,6 +161,8 @@ public final class LobbyActor extends Actor<LobbyMessage> {
             return;
         }
         String tableId = tableIds.get();
+        // Counted first (AD-10): if the store throws, no table exists and the failure drops the message.
+        stores.counters().increment(CounterIncrement.of(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL));
         String token = session.token;
         TableEvents events = new TableEvents() {
             @Override
@@ -151,7 +175,8 @@ public final class LobbyActor extends Actor<LobbyMessage> {
                 tell(new TableClosed(tableId));
             }
         };
-        TableActor table = new TableActor(tableId, token, session.pseudo, events, seeds, clock, scheduler);
+        TableActor table = new TableActor(tableId, token, session.pseudo, events, seeds, clock, scheduler,
+                stores.snapshots(), stores.codec());
         tableByToken.put(token, tableId);
         table.start();
         tables = tables.with(table); // published before the reply, so the creator can open it at once

@@ -25,6 +25,9 @@ import belote.app.ManualClock;
 import belote.app.ManualScheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
+import belote.adapters.snapshot.JsonTableStateCodec;
+import belote.app.store.CounterIncrement;
+import belote.app.store.RecordingStore;
 import belote.app.table.TableMessage.ChangeSeat;
 import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
@@ -68,17 +71,23 @@ class TableActorTest {
     private final TableEvents events = new TableEvents() {
         @Override
         public void seatLeft(String sessionToken) {
+            journal.add("lobby:seatLeft:" + sessionToken);
             lobbyEvents.add("seatLeft:" + sessionToken);
         }
 
         @Override
         public void closed() {
+            journal.add("lobby:closed");
             lobbyEvents.add("closed");
         }
     };
     private final AtomicInteger seedDraws = new AtomicInteger();
     private final ManualClock clock = new ManualClock();
     private final ManualScheduler scheduler = new ManualScheduler(clock);
+    /** The store's calls and the views and exits of every {@link Recorder}, in one order. */
+    private final List<String> journal = new CopyOnWriteArrayList<>();
+    private final RecordingStore store = new RecordingStore(journal);
+    private final JsonTableStateCodec codec = new JsonTableStateCodec();
     /** The seed of the next game: a test may change it before the fourth Prêt. */
     private volatile long seed = SEED;
     private TableActor table;
@@ -88,7 +97,7 @@ class TableActorTest {
         table = new TableActor("t-1", events, () -> {
             seedDraws.incrementAndGet();
             return seed;
-        }, clock, scheduler);
+        }, clock, scheduler, store, codec);
         table.start();
     }
 
@@ -463,6 +472,22 @@ class TableActorTest {
 
         table.tell(new Play("c-end", token(Seat.N), Seat.N, new Action.Pass(Seat.N), seats.get(Seat.N)));
         assertThat(seats.get(Seat.N).nextRejected()).isEqualTo("c-end:GAME_OVER");
+
+        // AD-10: the game counts started once and finished once; the snapshot of the end is the GAME_OVER state.
+        assertThat(store.count(CounterIncrement.Event.STARTED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(store.count(CounterIncrement.Event.FINISHED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        List<String> saves = journal.stream().filter(e -> e.startsWith("save:")).toList();
+        assertThat(saves.stream().filter(e -> e.endsWith(":started/real"))).hasSize(1);
+        String finished = saves.stream().filter(e -> e.endsWith(":finished/real")).findFirst().orElseThrow();
+        assertThat(saves.stream().filter(e -> e.endsWith(":finished/real"))).hasSize(1);
+        long finishedAt = Long.parseLong(finished.split(":")[2]);
+        assertThat(saves.getLast()).as("the later changes count nothing").isEqualTo("save:t-1:" + views.get(Seat.N)
+                .version());
+        assertThat(finishedAt).isLessThan(views.get(Seat.N).version());
+        TableState last = codec.decode(store.snapshot("t-1").orElseThrow().payload());
+        assertThat(last.version()).isEqualTo(views.get(Seat.N).version());
+        assertThat(last.game().orElseThrow().phase()).isEqualTo(Phase.GAME_OVER);
+        assertThat(last.pause()).isEmpty();
     }
 
     @Test
@@ -856,6 +881,14 @@ class TableActorTest {
         }
         assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
         assertThat(scheduler.pendingCount()).as("no timer left").isZero();
+        // The snapshot is gone before anybody is told, and a cancelled game is not finished.
+        assertThat(store.snapshot("t-1")).isEmpty();
+        assertThat(store.count(CounterIncrement.Event.FINISHED, CounterIncrement.Kind.REAL)).isZero();
+        assertThat(store.count(CounterIncrement.Event.STARTED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        int deleted = journal.indexOf("delete:t-1");
+        assertThat(deleted).isPositive();
+        assertThat(journal.subList(deleted + 1, journal.size())).noneMatch(e -> e.startsWith("save:"));
+        assertThat(journal.subList(0, deleted)).noneMatch(e -> e.startsWith("exit:") || e.startsWith("lobby:"));
 
         Recorder late = new Recorder();
         table.tell(new Watch("conn-n2", "c-1", token(Seat.N), late));
@@ -1128,7 +1161,8 @@ class TableActorTest {
 
     @Test
     void aCreatorIsSeatedAtNorthFromBirth() throws Exception {
-        TableActor created = new TableActor("t-2", "token-c", "Camille", events, () -> SEED, clock, scheduler);
+        TableActor created = new TableActor("t-2", "token-c", "Camille", events, () -> SEED, clock, scheduler,
+                store, codec);
         created.start();
         try {
             Recorder creator = new Recorder();
@@ -1384,6 +1418,147 @@ class TableActorTest {
         assertNothingMore(watcher);
     }
 
+    // --- Snapshots (AD-3) -------------------------------------------------------------------------------
+
+    @Test
+    void everyChangeIsSavedBeforeAnyWatcherGetsItsView() throws Exception {
+        Recorder watcher = watch("conn-w", "token-w");
+        Map<Seat, Recorder> seats = seatFour();
+        watcher.nextViews(5);
+        Map<Seat, TableView> views = readyAll(seats);
+        watcher.nextViews(4);
+        Seat first = onlySeatToAct(views);
+        table.tell(new Play("c-1", token(first), first, new Action.Pass(first), seats.get(first)));
+        views = nextViews(seats);
+        watcher.nextView();
+        scheduler.advance(TURN); // a timer's change too
+        views = nextViews(seats);
+        watcher.nextView();
+
+        long version = views.get(Seat.N).version();
+        assertThat(version).isEqualTo(10);
+        for (long v = 1; v <= version; v++) {
+            String saved = "save:t-1:" + v;
+            int at = indexOfPrefix(saved);
+            assertThat(at).as(saved).isNotNegative();
+            int firstView = journal.indexOf("view:t-1:" + v);
+            assertThat(firstView).as("view " + v).isGreaterThan(at);
+        }
+        assertThat(journal).filteredOn(e -> e.startsWith("save:")).hasSize((int) version);
+        assertThat(journal).contains("save:t-1:8:started/real");
+
+        TableState saved = codec.decode(store.snapshot("t-1").orElseThrow().payload());
+        assertThat(saved.version()).isEqualTo(version);
+        assertThat(saved.seat(Seat.S).pseudo()).isEqualTo("PS");
+        assertThat(saved.game().orElseThrow().recent().lastMove()).isEqualTo(
+                views.get(Seat.N).game().orElseThrow().recent().lastMove());
+        assertThat(store.snapshot("t-1").orElseThrow().schemaVersion()).isEqualTo(codec.schemaVersion());
+    }
+
+    @Test
+    void aFailedSaveChangesNothingAndTheNextCommandWorksAgainstTheOldState() throws Exception {
+        Recorder watcher = watch("conn-0", "token-0");
+        watcher.nextView();
+        Recorder sitter = watch("conn-1", "token-1");
+        sitter.nextView();
+
+        store.failNextSave();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.S, sitter));
+        assertNothingMore(watcher, sitter);
+        assertThat(refusals).hasValue(0);
+        assertThat(store.snapshot("t-1")).isEmpty();
+
+        // The old state still holds: S is free, the version is 0, so the retry is version 1.
+        table.tell(takeSeat("c-2", "token-1", "Camille", Seat.S, sitter));
+        TableView view = sitter.nextView();
+        assertThat(view.version()).isEqualTo(1);
+        assertThat(view.seat()).contains(Seat.S);
+        assertThat(watcher.nextView().version()).isEqualTo(1);
+        assertThat(journal).filteredOn(e -> e.startsWith("save")).containsExactly("saveFailed:t-1:1", "save:t-1:1");
+    }
+
+    @Test
+    void aFailedSaveDuringTheGameKeepsTheTimersAndTheViews() throws Exception {
+        Map<Seat, Recorder> seats = seatFour();
+        Map<Seat, TableView> views = readyAll(seats);
+        Recorder[] all = seats.values().toArray(Recorder[]::new);
+        Seat first = onlySeatToAct(views);
+        long version = views.get(first).version();
+        scheduler.advance(10_000);
+        int pending = scheduler.pendingCount();
+
+        store.failNextSave();
+        table.tell(new Play("c-1", token(first), first, new Action.Pass(first), seats.get(first)));
+        assertNothingMore(all);
+        assertThat(scheduler.pendingCount()).isEqualTo(pending);
+
+        // The first seat's chrono runs on from its old deadline: it times out at TURN, not 10 s later.
+        scheduler.advance(TURN - 10_000 - 1);
+        assertNothingMore(all);
+        scheduler.advance(1);
+        views = nextViews(seats);
+        assertThat(views.get(first).version()).isEqualTo(version + 1);
+        assertThat(views.get(first).game().orElseThrow().recent().lastMove().orElseThrow())
+                .isEqualTo(new Recent.Move(first, new Action.Pass(first), true));
+    }
+
+    @Test
+    void theLastLeaveDeletesTheSnapshotBeforeAnyExitOrTheLobbyHearsIt() throws Exception {
+        Recorder watcher = watch("conn-0", "token-0");
+        watcher.nextView();
+        Recorder leaver = watch("conn-1", "token-1");
+        leaver.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, leaver));
+        watcher.nextView();
+        leaver.nextView();
+        assertThat(store.snapshot("t-1")).isPresent();
+
+        table.tell(new Leave("c-2", "token-1", Seat.N, leaver));
+        assertThat(watcher.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:CLOSED");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("seatLeft:token-1");
+        assertThat(lobbyEvents.poll(5, TimeUnit.SECONDS)).isEqualTo("closed");
+
+        assertThat(store.snapshot("t-1")).isEmpty();
+        int deleted = journal.indexOf("delete:t-1");
+        assertThat(journal.subList(deleted, journal.size())).containsExactly("delete:t-1",
+                "lobby:seatLeft:token-1", "exit:t-1:LEFT", "exit:t-1:CLOSED", "lobby:closed");
+        assertThat(store.totals()).isEmpty();
+    }
+
+    @Test
+    void aLeaveThatIsNotTheLastSavesBeforeTellingAnybody() throws Exception {
+        Recorder stayer = watch("conn-0", "token-0");
+        stayer.nextView();
+        table.tell(takeSeat("c-0", "token-0", "Dominique", Seat.E, stayer));
+        stayer.nextView();
+        Recorder leaver = watch("conn-1", "token-1");
+        leaver.nextView();
+        table.tell(takeSeat("c-1", "token-1", "Camille", Seat.N, leaver));
+        stayer.nextView();
+        leaver.nextView();
+
+        store.failNextSave();
+        table.tell(new Leave("c-2", "token-1", Seat.N, leaver));
+        assertNothingMore(stayer, leaver);
+        assertThat(lobbyEvents).isEmpty();
+
+        table.tell(new Leave("c-3", "token-1", Seat.N, leaver));
+        assertThat(leaver.events.poll(5, TimeUnit.SECONDS)).isEqualTo("exit:t-1:LEFT");
+        assertThat(stayer.nextView().version()).isEqualTo(3);
+        int saved = journal.indexOf("save:t-1:3");
+        assertThat(journal.subList(saved, journal.size())).startsWith("save:t-1:3", "lobby:seatLeft:token-1",
+                "exit:t-1:LEFT", "view:t-1:3");
+    }
+
+    private int indexOfPrefix(String entry) {
+        for (int i = 0; i < journal.size(); i++) {
+            if (journal.get(i).equals(entry) || journal.get(i).startsWith(entry + ":")) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private static String token(Seat seat) {
         return "token-" + seat;
     }
@@ -1442,13 +1617,14 @@ class TableActorTest {
      * A sink feeding a queue: views as {@link TableView}, refusals as {@code "cmdId:code"}, exits as
      * {@code "exit:tableId:reason"}.
      */
-    private static final class Recorder implements TableViewSink {
+    private final class Recorder implements TableViewSink {
 
         final BlockingQueue<Object> events = new LinkedBlockingQueue<>();
         final List<String> watchRefusedBy = new CopyOnWriteArrayList<>();
 
         @Override
         public void view(TableView view) {
+            journal.add("view:" + view.tableId() + ":" + view.version());
             events.add(view);
         }
 
@@ -1459,6 +1635,7 @@ class TableActorTest {
 
         @Override
         public void exit(String tableId, String reason) {
+            journal.add("exit:" + tableId + ":" + reason);
             events.add("exit:" + tableId + ":" + reason);
         }
 

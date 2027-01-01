@@ -19,6 +19,9 @@ import belote.app.ScheduledTimer;
 import belote.app.Scheduler;
 import belote.app.TimerToken;
 import belote.app.Timing;
+import belote.app.store.CounterIncrement;
+import belote.app.store.Snapshot;
+import belote.app.store.SnapshotStore;
 import belote.app.table.TableMessage.ChangeSeat;
 import belote.app.table.TableMessage.DisplayOver;
 import belote.app.table.TableMessage.ForcedPlay;
@@ -77,7 +80,14 @@ import belote.domain.Seat;
  * absent is not shown, every watcher gets {@code exit CANCELLED} and the lobby is told {@link TableEvents#closed},
  * the same close as an empty table.
  *
- * <p>Logs carry the {@code tableId}, the {@code version} and the game seed, never a pseudo or a token (AD-7).
+ * <p>Snapshots (AD-3): every change is encoded and saved through the {@link SnapshotStore}, with the counter
+ * increments of that change, before it is adopted: encode, save, adopt, arm the timers, broadcast. A save that throws
+ * changes nothing (no new state, no timer, no view) and the message is dropped by {@link #onFailure}. The game start
+ * counts {@code started}, the move that reaches {@code GAME_OVER} counts {@code finished}; a cancelled game counts
+ * nothing. Every close deletes the snapshot first, before any {@code exit} goes out or the lobby is told.
+ *
+ * <p>Logs carry the {@code tableId}, the {@code version} and the game seed, never a pseudo or a token (AD-7), nor a
+ * snapshot payload, which holds both.
  */
 public final class TableActor extends Actor<TableMessage> {
 
@@ -99,11 +109,18 @@ public final class TableActor extends Actor<TableMessage> {
 
     private static final Logger log = LoggerFactory.getLogger(TableActor.class);
 
+    private static final List<CounterIncrement> STARTED =
+            List.of(CounterIncrement.of(CounterIncrement.Event.STARTED, CounterIncrement.Kind.REAL));
+    private static final List<CounterIncrement> FINISHED =
+            List.of(CounterIncrement.of(CounterIncrement.Event.FINISHED, CounterIncrement.Kind.REAL));
+
     private final String tableId;
     private final LongSupplier seeds;
     private final Clock clock;
     private final Scheduler scheduler;
     private final TableEvents events;
+    private final SnapshotStore snapshots;
+    private final TableStateCodec codec;
     private final Map<String, Watcher> watchers = new LinkedHashMap<>();
     /** The turn deadline, in {@link Clock} milliseconds, of each seat in {@code toAct}. */
     private final Map<Seat, Long> deadlines = new EnumMap<>(Seat.class);
@@ -120,21 +137,26 @@ public final class TableActor extends Actor<TableMessage> {
      * @param seeds     draws the seed of each new game ({@code SecureRandom} in production, fixed in tests)
      * @param clock     reads the time for the turn deadlines and the remaining times of the views
      * @param scheduler arms the turn and display timers (AD-5)
+     * @param snapshots saves each change and deletes the snapshot on close (AD-3)
+     * @param codec     encodes each change into its snapshot payload
      */
     public TableActor(String tableId, String creatorToken, String creatorPseudo, TableEvents events,
-            LongSupplier seeds, Clock clock, Scheduler scheduler) {
+            LongSupplier seeds, Clock clock, Scheduler scheduler, SnapshotStore snapshots, TableStateCodec codec) {
         this(tableId, TableState.INITIAL.withSeat(Seat.N, SeatState.bound(creatorToken, creatorPseudo)), events,
-                seeds, clock, scheduler);
+                seeds, clock, scheduler, snapshots, codec);
     }
 
     /** A table with its four seats free (tests of the table alone). */
-    TableActor(String tableId, TableEvents events, LongSupplier seeds, Clock clock, Scheduler scheduler) {
-        this(tableId, TableState.INITIAL, events, seeds, clock, scheduler);
+    TableActor(String tableId, TableEvents events, LongSupplier seeds, Clock clock, Scheduler scheduler,
+            SnapshotStore snapshots, TableStateCodec codec) {
+        this(tableId, TableState.INITIAL, events, seeds, clock, scheduler, snapshots, codec);
     }
 
     private TableActor(String tableId, TableState initial, TableEvents events, LongSupplier seeds, Clock clock,
-            Scheduler scheduler) {
+            Scheduler scheduler, SnapshotStore snapshots, TableStateCodec codec) {
         super("table-" + tableId);
+        this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
+        this.codec = Objects.requireNonNull(codec, "codec");
         this.tableId = Objects.requireNonNull(tableId, "tableId");
         this.state = Objects.requireNonNull(initial, "initial");
         this.events = Objects.requireNonNull(events, "events");
@@ -218,7 +240,7 @@ public final class TableActor extends Actor<TableMessage> {
             reject(take.sink(), take.cmdId(), refusal);
             return;
         }
-        change(state.withSeat(take.seat(), SeatState.bound(take.sessionToken(), take.pseudo())));
+        change(state.withSeat(take.seat(), SeatState.bound(take.sessionToken(), take.pseudo())), List.of());
     }
 
     private void onSetReady(SetReady ready) {
@@ -234,13 +256,14 @@ public final class TableActor extends Actor<TableMessage> {
             return; // already ready: nothing changes, so no new version
         }
         TableState next = state.withSeat(ready.seat(), state.seat(ready.seat()).asReady());
-        if (next.allSeatedAndReady()) {
-            long seed = seeds.getAsLong();
-            next = next.withGame(Engine.newGame(seed));
-            log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version() + 1)
-                    .addKeyValue("seed", seed).log("game started");
+        if (!next.allSeatedAndReady()) {
+            change(next, List.of());
+            return;
         }
-        change(next);
+        long seed = seeds.getAsLong();
+        change(next.withGame(Engine.newGame(seed)), STARTED);
+        log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
+                .addKeyValue("seed", seed).log("game started");
     }
 
     /** Before the game, the seat binding moves to the free seat {@code to}, not ready (AD-13). */
@@ -255,7 +278,7 @@ public final class TableActor extends Actor<TableMessage> {
             return;
         }
         change(state.withSeat(move.seat(), SeatState.EMPTY)
-                .withSeat(move.to(), SeatState.bound(from.sessionToken(), from.pseudo())));
+                .withSeat(move.to(), SeatState.bound(from.sessionToken(), from.pseudo())), List.of());
     }
 
     /**
@@ -285,26 +308,39 @@ public final class TableActor extends Actor<TableMessage> {
     /**
      * Frees {@code seat}, bound to {@code token}: the lobby is told first, then every connection of {@code token}
      * gets {@code exit LEFT}, then the others get one view, or {@code exit CLOSED} when nobody is seated any more.
+     * The snapshot is saved, or deleted for a close, before anybody is told: a store failure changes nothing.
      */
     private void freeSeat(Seat seat, String token) {
+        TableState next = state.withSeat(seat, SeatState.EMPTY);
+        boolean last = next.noneSeated();
+        TableState saved = last ? null : persist(next, List.of());
+        if (last) {
+            snapshots.delete(tableId, List.of());
+        }
         events.seatLeft(token);
         List<Watcher> leaving = watchers.values().stream().filter(w -> w.sessionToken().equals(token)).toList();
         watchers.values().removeIf(w -> w.sessionToken().equals(token));
         leaving.forEach(watcher -> watcher.sink().exit(tableId, LEFT));
-        TableState next = state.withSeat(seat, SeatState.EMPTY);
-        if (next.noneSeated()) {
-            close(next, CLOSED);
+        if (last) {
+            shut(next, CLOSED);
         } else {
-            change(next);
+            adopt(saved);
         }
     }
 
     /**
      * The table is empty ({@link #CLOSED}) or nobody plays it any more ({@link #CANCELLED}): every remaining watcher
      * hears {@code exit} with {@code reason} before the lobby is told (AD-1). Every session still seated is released
-     * first, as {@link #onLeave} does, so it may sit elsewhere as soon as it hears its {@code exit}.
+     * first, as {@link #onLeave} does, so it may sit elsewhere as soon as it hears its {@code exit}. The snapshot is
+     * deleted before anything else: if that throws, the table neither closes nor tells anybody.
      */
     private void close(TableState last, String reason) {
+        snapshots.delete(tableId, List.of());
+        shut(last, reason);
+    }
+
+    /** {@link #close} once the snapshot is deleted. */
+    private void shut(TableState last, String reason) {
         state = last.nextVersion();
         closed = true;
         turnTimers.values().forEach(ScheduledTimer::cancel);
@@ -377,16 +413,16 @@ public final class TableActor extends Actor<TableMessage> {
         }
         GameState game = state.game().orElseThrow();
         switch (state.pause().get()) {
-            case TRICK -> change(state.withPause(Pause.DEAL_SCORE));
+            case TRICK -> change(state.withPause(Pause.DEAL_SCORE), List.of());
             case DEAL_SCORE -> {
                 if (game.phase() == Phase.DEAL_OVER) {
                     GameState next = Engine.nextDeal(game, Rng.of(game.dealSeed(), game.rngCounter())).state();
-                    log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version() + 1)
+                    change(state.withoutPause().withGame(next), List.of());
+                    log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                             .addKeyValue("seed", next.dealSeed()).addKeyValue("dealer", next.dealer().name())
                             .log("next deal");
-                    change(state.withoutPause().withGame(next));
                 } else {
-                    change(state.withoutPause());
+                    change(state.withoutPause(), List.of());
                     log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                             .addKeyValue("winner", game.winner().map(Enum::name).orElse("")).log("game over");
                 }
@@ -405,9 +441,9 @@ public final class TableActor extends Actor<TableMessage> {
                     .addKeyValue("reason", reason.name()).addKeyValue("code", rejected.code().name())
                     .log("auto play rejected");
             case Decision.Accepted accepted -> {
-                log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version() + 1)
-                        .addKeyValue("seat", seat.name()).addKeyValue("reason", reason.name()).log("auto play");
                 accept(seat, state.seat(seat).afterAutoPlay(reason), accepted);
+                log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
+                        .addKeyValue("seat", seat.name()).addKeyValue("reason", reason.name()).log("auto play");
             }
         }
     }
@@ -415,10 +451,10 @@ public final class TableActor extends Actor<TableMessage> {
     /**
      * Adopts an accepted move of {@code seat}, which gets a fresh chrono should it stay in {@code toAct}, with its
      * absence count {@code counted} in the same change (FR-47). The move that plays out the deal sets the
-     * {@link Pause#TRICK} pause in the same change. The move that leaves the four seats absent cancels the game.
+     * {@link Pause#TRICK} pause in the same change. The move that reaches {@code GAME_OVER} counts {@code finished}.
+     * The move that leaves the four seats absent cancels the game, which counts nothing.
      */
     private void accept(Seat seat, SeatState counted, Decision.Accepted accepted) {
-        deadlines.remove(seat);
         GameState next = accepted.state();
         boolean playedOut = next.phase() == Phase.DEAL_OVER || next.phase() == Phase.GAME_OVER;
         TableState after = state.withSeat(seat, counted).withGame(next);
@@ -426,20 +462,40 @@ public final class TableActor extends Actor<TableMessage> {
             close(after, CANCELLED);
             return;
         }
-        change(playedOut ? after.withPause(Pause.TRICK) : after);
+        TableState saved = persist(playedOut ? after.withPause(Pause.TRICK) : after,
+                next.phase() == Phase.GAME_OVER ? FINISHED : List.of());
+        deadlines.remove(seat); // once saved: a failed save keeps the seat's chrono as it was
+        adopt(saved);
         if (playedOut) {
             log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                     .addKeyValue("phase", next.phase().name()).log("deal played out");
         }
     }
 
+    /** Saves {@code next} at the next version with {@code increments}, then adopts it ({@link #adopt}). */
+    private void change(TableState next, List<CounterIncrement> increments) {
+        adopt(persist(next, increments));
+    }
+
     /**
-     * Adopts {@code next} at the next version and re-arms the timers, then sends the views. With a pause on, only its
-     * display timer is armed. Otherwise the turn timers are, and the table tells itself a {@link ForcedPlay} if a seat
-     * is forced: that message is queued before any view goes out, so it comes before any command answering that view.
+     * Encodes {@code next} at the next version and saves it with {@code increments} (AD-3), changing nothing else:
+     * if the save throws, the table is as it was. Returns the saved state, to adopt. The payload is never logged.
      */
-    private void change(TableState next) {
-        state = next.nextVersion();
+    private TableState persist(TableState next, List<CounterIncrement> increments) {
+        TableState versioned = next.nextVersion();
+        snapshots.save(new Snapshot(tableId, versioned.version(), codec.schemaVersion(), codec.encode(versioned)),
+                increments);
+        return versioned;
+    }
+
+    /**
+     * Adopts {@code saved}, already at its version, and re-arms the timers, then sends the views. With a pause on,
+     * only its display timer is armed. Otherwise the turn timers are, and the table tells itself a {@link ForcedPlay}
+     * if a seat is forced: that message is queued before any view goes out, so it comes before any command answering
+     * that view.
+     */
+    private void adopt(TableState saved) {
+        state = saved;
         if (displayTimer != null) {
             displayTimer.cancel();
             displayTimer = null;

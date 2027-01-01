@@ -16,3 +16,11 @@
 - source_plan: `_bmad-output/initiative-belote/epic-table-play/story-retour-au-siege-apres-un-rechargement-plan.md`
   summary: Détails d'interface de l'entrée 7 : (1) l'accueil affiche « Créer une table » pendant la connexion, puis le remplace par « Retourner à votre table » ; (2) le refus `ALREADY_SEATED` sur le lien d'une autre table n'offre pas de bouton de retour, alors que son `tableId` est connu.
   evidence: Reportés par décision humaine (2026-12-13), jugés secondaires.
+
+- source_plan: `_bmad-output/initiative-belote/epic-table-play/story-instantane-de-la-table-a-chaque-changement-plan.md`
+  summary: Une table qui vient d'être créée (créateur assis à N, version 0) n'écrit aucun instantané avant son premier changement. Si le serveur redémarre entre les deux, l'epic 4 n'a rien à relire pour cette table.
+  evidence: Relevé à l'implémentation de l'entrée 3.8, dont le plan ne demande pas d'instantané à la création. Le `TableActor` n'enregistre qu'à partir de `change`. Consigné pour l'epic 4 par décision humaine (2026-12-30) : à trancher avec la relecture (AD-4), soit un `save` de la version 0 dans la création, soit l'acceptation de perdre une table que personne n'a encore rejointe.
+
+- source_plan: `_bmad-output/initiative-belote/epic-table-play/story-instantane-de-la-table-a-chaque-changement-plan.md`
+  summary: Un `save` ou un `delete` qui échoue sur un message que personne ne renvoie (`DisplayOver`, `TurnTimeout`, `ForcedPlay`, `SessionExpired` du lobby) bloque la table pour de bon : pause jamais levée, chrono jamais réarmé, siège expiré jamais libéré, annulation FR-47 jamais retentée.
+  evidence: Relevé par la revue de l'entrée 3.8. Le message fautif est abandonné par `onFailure`, et son minuteur, à usage unique, a déjà été consommé. Accepté jusqu'à l'epic 4 par décision humaine (2026-12-30) : le redémarrage de l'acteur depuis son dernier instantané (AD-11) doit le débloquer, et réarmer les minuteurs comme AD-4. À couvrir par un test qui fait échouer un `save` sur chacun de ces messages.
