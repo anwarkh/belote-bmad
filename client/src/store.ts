@@ -8,8 +8,15 @@ export type ConnectionStatus = 'needsPseudo' | 'connecting' | 'connected' | 'los
 /** Any full view sent by the server (AD-6): it is only replaced by a strictly greater `version`. */
 export type Versioned = { version: number };
 
-/** A full view of one table. */
-export type TableVersioned = Versioned & { tableId: string };
+/**
+ * A full view of one table. `seats`, when present, says who holds each seat: pseudos are unique per session, so it
+ * tells which older seat views are still this session's (entry 9).
+ */
+export type TableVersioned = Versioned & {
+  tableId: string;
+  seats?: readonly { seat: Seat; pseudo?: string }[];
+  test?: boolean;
+};
 
 export type StoreState<L extends Versioned = Versioned, T extends TableVersioned = TableVersioned> = {
   readonly lobbyView: L | null;
@@ -47,6 +54,34 @@ export type Store<L extends Versioned = Versioned, T extends TableVersioned = Ta
   /** Sets the table this session is seated at, or `null` when it holds none (entry 7). */
   setSeatedTableId(tableId: string | null): void;
 };
+
+/**
+ * When each table view was taken by a store, in `Date.now()` milliseconds. The countdowns count from it, not from the
+ * first render: at a test table a seat picked in « Jouer : » shows a view received seconds earlier (entry 9).
+ */
+const receivedAt = new WeakMap<object, number>();
+
+/** When `view` was applied to a store, or `undefined` if it never was. */
+export function viewReceivedAt(view: object): number | undefined {
+  return receivedAt.get(view);
+}
+
+/**
+ * Each acting seat's remaining turn time at `now`, in whole seconds, from the `turnRemainingMs` of a view received at
+ * `received`. Display only: the server alone owns the time (AD-5).
+ */
+export function remainingSeconds(
+  turnRemainingMs: Partial<Record<Seat, number>> | undefined,
+  received: number,
+  now: number,
+): Partial<Record<Seat, number>> {
+  const elapsed = Math.max(0, now - received);
+  const seconds: Partial<Record<Seat, number>> = {};
+  for (const [seat, ms] of Object.entries(turnRemainingMs ?? {}) as [Seat, number][]) {
+    seconds[seat] = Math.ceil(Math.max(0, ms - elapsed) / 1000);
+  }
+  return seconds;
+}
 
 function isNewer(held: Versioned | null | undefined, incoming: Versioned): boolean {
   return held == null || incoming.version > held.version;
@@ -97,19 +132,34 @@ export function createStore<L extends Versioned = Versioned, T extends TableVers
       return true;
     },
     applyTableView(seat, view) {
+      if (!receivedAt.has(view)) receivedAt.set(view, Date.now());
       const current = currentTableId();
       const base = current !== null && current !== view.tableId ? { ...state, tableViews: noViews, watcherView: null } : state;
       if (seat === null) {
         if (!isNewer(base.watcherView, view)) return false;
-        // A watcher view of the remembered table: this session no longer sits there (entry 7).
-        const seatedTableId = base.seatedTableId === view.tableId ? null : base.seatedTableId;
-        replace({ ...base, watcherView: view, seatedTableId });
+        // A watcher view of the remembered table: this session no longer sits there (entry 7). At a test table a tab
+        // that follows one seat (`?seat=E`) gets it while its session holds other seats there: it stays remembered.
+        const seatedTableId = base.seatedTableId === view.tableId && view.test !== true ? null : base.seatedTableId;
+        // Seat views older than this view are seats no longer shown to this connection: a `?seat=E` tab whose E was
+        // freed (entry 9). A real table never sends a watcher view to a seated connection.
+        const kept = Object.fromEntries(
+          Object.entries(base.tableViews).filter(([, heldView]) => heldView !== undefined && heldView.version > view.version),
+        ) as Partial<Record<Seat, T>>;
+        replace({ ...base, watcherView: view, seatedTableId, tableViews: Object.freeze(kept) });
       } else {
         if (!isNewer(base.tableViews[seat], view)) return false;
         // A seated connection gets seat views only from now on: its watcher view is stale. A seat view of an older
-        // version is a seat the session no longer holds (it changed seat): every held seat gets each version.
+        // version is a seat the session no longer holds (it changed seat): every held seat gets each version. When
+        // the view names who sits where, an older view of a seat still held by this view's pseudo is kept: at a test
+        // table the views of the session's seats come one after the other (entry 9).
+        const pseudoAt = (s: string) => view.seats?.find((info) => info.seat === s)?.pseudo;
+        const own = pseudoAt(seat);
         const kept = Object.fromEntries(
-          Object.entries(base.tableViews).filter(([, held]) => held !== undefined && held.version >= view.version),
+          Object.entries(base.tableViews).filter(
+            ([held, heldView]) =>
+              heldView !== undefined &&
+              (heldView.version >= view.version || (own !== undefined && pseudoAt(held) === own)),
+          ),
         ) as Partial<Record<Seat, T>>;
         replace({
           ...base,

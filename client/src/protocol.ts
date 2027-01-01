@@ -69,7 +69,8 @@ export type Rejected = {
 
 // --- tables (epic 3, entry 1) ---------------------------------------------------------------------------
 
-export type CreateTable = { type: 'createTable'; cmdId: string };
+/** `test: true` creates a test table (entry 9, FR-42); absent, a real one. */
+export type CreateTable = { type: 'createTable'; cmdId: string; test?: true };
 export type TableCreated = { type: 'tableCreated'; cmdId: string; tableId: string };
 export type OpenTable = { type: 'openTable'; cmdId: string; tableId: string };
 export type TakeSeat = { type: 'takeSeat'; cmdId: string; tableId: string; seat: Seat };
@@ -148,6 +149,8 @@ export type TableView = {
   seat?: Seat;
   seats: SeatInfo[];
   game?: Game;
+  /** `true` on every view of a test table (entry 9); absent for a real table. */
+  test?: true;
 };
 
 /** Table commands; each carries a client-chosen `cmdId`. */
@@ -395,6 +398,7 @@ function tableView(data: Record<string, unknown>): TableView {
       return compact({ seat: seat(info.seat), pseudo: optional(info.pseudo, str), ready: bool(info.ready) });
     }),
     game: optional(data.game, game),
+    test: optional(data.test, bool) ? (true as const) : undefined,
   });
   if (view.game !== undefined && view.seat === undefined) fail(); // a watcher never sees a game (AD-6)
   return view;
@@ -427,7 +431,11 @@ function parseData(data: Record<string, unknown>): Message | null {
       return compact({ type: 'rejected' as const, cmdId, code, tableId });
     }
     case 'createTable':
-      return { type: 'createTable', cmdId: str(data.cmdId) };
+      return compact({
+        type: 'createTable' as const,
+        cmdId: str(data.cmdId),
+        test: optional(data.test, bool) ? (true as const) : undefined,
+      });
     case 'tableCreated':
       return { type: 'tableCreated', cmdId: str(data.cmdId), tableId: str(data.tableId) };
     case 'openTable':

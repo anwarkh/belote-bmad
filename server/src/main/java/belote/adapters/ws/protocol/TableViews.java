@@ -143,7 +143,8 @@ public final class TableViews {
                 .map(s -> new SeatInfo(seat(s.seat()), s.pseudo().orElse(null), s.ready()))
                 .toList();
         return new Messages.TableView(view.tableId(), view.version(), view.seat().map(TableViews::seat).orElse(null),
-                seats, view.game().map(game -> game(game, view.turnRemainingMs(), view.pause())).orElse(null));
+                seats, view.game().map(game -> game(game, view.turnRemainingMs(), view.pause())).orElse(null),
+                view.test() ? Boolean.TRUE : null); // left out on a real table
     }
 
     static Game game(PlayerView view, Map<belote.domain.Seat, Long> turnRemainingMs,

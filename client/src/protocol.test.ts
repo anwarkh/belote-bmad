@@ -15,6 +15,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'rejected.json': 'rejected',
   'rejected-pseudo-taken.json': 'rejected',
   'create-table.json': 'createTable',
+  'create-table-test.json': 'createTable',
   'table-created.json': 'tableCreated',
   'open-table.json': 'openTable',
   'take-seat.json': 'takeSeat',
@@ -36,6 +37,7 @@ const EXPECTED_TYPE: Record<string, Message['type']> = {
   'table-view-doubled.json': 'tableView',
   'table-view-belote.json': 'tableView',
   'table-view-rebelote.json': 'tableView',
+  'table-view-test.json': 'tableView',
   'rejected-unknown-table.json': 'rejected',
   'rejected-seat-taken.json': 'rejected',
   'rejected-already-seated.json': 'rejected',
@@ -145,6 +147,28 @@ describe('return to the seat (entry 7)', () => {
     '{"type":"rejected","code":"ALREADY_SEATED","tableId":[]}',
   ])('refuses a tableId that is not a string: %s', (raw) => {
     expect(parseServerMessage(raw)).toBeNull();
+  });
+});
+
+describe('test mode (entry 9)', () => {
+  const read = (name: string) => readFileSync(join(FIXTURES_DIR, name), 'utf8');
+
+  it('createTable carries test only on a test table', () => {
+    expect(parseMessage(read('create-table-test.json'))).toEqual({ type: 'createTable', cmdId: 'c-1', test: true });
+    expect(parseMessage(read('create-table.json'))).toEqual({ type: 'createTable', cmdId: 'c-1' });
+  });
+
+  it('a test table view carries test: true, a real one nothing', () => {
+    const test = parseServerMessage(read('table-view-test.json'));
+    const real = parseServerMessage(read('table-view-bidding.json'));
+    expect(test?.type === 'tableView' && test.test).toBe(true);
+    expect(real !== null && 'test' in real).toBe(false);
+  });
+
+  it('a test field set to false is left out, one that is not a boolean refuses the message', () => {
+    const view = JSON.parse(read('table-view-watcher.json'));
+    expect(parseServerMessage(JSON.stringify({ ...view, test: false }))).toEqual(parseServerMessage(read('table-view-watcher.json')));
+    expect(parseServerMessage(JSON.stringify({ ...view, test: 'yes' }))).toBeNull();
   });
 });
 

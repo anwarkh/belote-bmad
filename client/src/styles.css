@@ -166,6 +166,14 @@ input {
   color: #444;
 }
 
+/* Test mode (entry 9): « Jouer : N E S W », one row at 360 px. */
+.seat-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap);
+}
+
 /* Prêt and « Quitter la table » on one's own seat: they wrap below the name at 360 px rather than overflow. */
 .seat-actions {
   display: flex;

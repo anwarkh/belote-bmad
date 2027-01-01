@@ -1,22 +1,27 @@
 import { useEffect, useState } from 'react';
 import { connection } from '../connection';
-import { REJECTION_TEXT, SEAT_NAMES } from '../labels';
+import { LEAVE_TEST_SEAT, PLAY_AS, REJECTION_TEXT, SEAT_NAMES, TAKE_SEAT, TEST_SEATED_HINT } from '../labels';
 import { navigate } from '../router';
 import { store, useStore } from '../store';
 import { tableReaction } from '../tableReaction';
-import type { CommandInput, RejectionCode, TableView } from '../protocol';
+import { SEATS, type CommandInput, type RejectionCode, type Seat, type TableView } from '../protocol';
 import { GameScreen } from './GameScreen';
 
 /**
  * A table, opened by its link (`/t/{tableId}`): `openTable` on each (re)connection, then the seats and Prêt until the
  * game starts, then the game screen of this session's seat. Before the game a seated player may move to a free seat or
  * leave. A `tableExit`, or a link refused as full or unknown, sends the player home with a notice (entry 6).
+ *
+ * A test table (entry 9) lets the session hold several seats: every free seat offers « S'asseoir » (never « S'asseoir
+ * ici »: no seat change there), each held seat its Prêt and « Quitter ce siège », and a « Jouer : » row picks the seat shown and played among the held ones. Switching is
+ * local: the store already holds one view per held seat (AD-13).
  */
 export function TableScreen({ tableId }: { tableId: string }) {
   const connected = useStore((state) => state.connectionStatus === 'connected');
   const tableViews = useStore((state) => state.tableViews);
   const watcherView = useStore((state) => state.watcherView);
   const [refusal, setRefusal] = useState<RejectionCode | null>(null);
+  const [picked, setPicked] = useState<Seat | null>(null);
 
   useEffect(() => {
     if (connected) connection.send({ type: 'openTable', tableId });
@@ -35,8 +40,17 @@ export function TableScreen({ tableId }: { tableId: string }) {
     [tableId],
   );
 
-  const seatView = Object.values(tableViews).find((view) => view?.tableId === tableId);
+  const held = SEATS.filter((seat) => tableViews[seat]?.tableId === tableId);
+  const shownSeat = picked !== null && held.includes(picked) ? picked : held[0];
+  const seatView = shownSeat === undefined ? undefined : tableViews[shownSeat];
   const view: TableView | undefined = seatView ?? (watcherView?.tableId === tableId ? watcherView : undefined);
+  const test = view?.test === true;
+  const switcher = test && held.length > 0 && (
+    <SeatSwitcher held={held} shown={shownSeat} onPick={(seat) => {
+      setRefusal(null);
+      setPicked(seat);
+    }} />
+  );
   const error = refusal && (
     <p className="error" role="alert">
       {REJECTION_TEXT[refusal]}
@@ -52,10 +66,23 @@ export function TableScreen({ tableId }: { tableId: string }) {
   }
 
   if (view.seat !== undefined && view.game !== undefined) {
-    return <GameScreen view={view} seat={view.seat} game={view.game} error={error} onAction={() => setRefusal(null)} />;
+    return (
+      <>
+        {switcher}
+        <GameScreen
+          key={view.seat}
+          view={view}
+          seat={view.seat}
+          game={view.game}
+          error={error}
+          onAction={() => setRefusal(null)}
+        />
+      </>
+    );
   }
 
   const mySeat = view.seat;
+  const mine = (seat: Seat) => (test ? held.includes(seat) : seat === mySeat);
   function act(command: CommandInput) {
     setRefusal(null);
     connection.send(command);
@@ -65,23 +92,24 @@ export function TableScreen({ tableId }: { tableId: string }) {
     <section className="panel">
       <h2>Table</h2>
       <ShareLink />
+      {switcher}
       <ul className="seats">
         {view.seats.map(({ seat, pseudo, ready }) => (
-          <li key={seat} className={seat === mySeat ? 'seat seat-mine' : 'seat'}>
+          <li key={seat} className={mine(seat) ? 'seat seat-mine' : 'seat'}>
             <span className="seat-name">{SEAT_NAMES[seat]}</span>
             <span className="seat-pseudo">{pseudo ?? 'libre'}</span>
             <span className="seat-state">{pseudo === undefined ? '' : ready ? 'prêt' : 'pas prêt'}</span>
-            {pseudo === undefined && mySeat === undefined && (
+            {pseudo === undefined && (mySeat === undefined || test) && (
               <button type="button" onClick={() => act({ type: 'takeSeat', tableId, seat })}>
-                S'asseoir
+                {TAKE_SEAT}
               </button>
             )}
-            {pseudo === undefined && mySeat !== undefined && (
+            {pseudo === undefined && mySeat !== undefined && !test && (
               <button type="button" onClick={() => act({ type: 'changeSeat', tableId, seat: mySeat, to: seat })}>
                 S'asseoir ici
               </button>
             )}
-            {seat === mySeat && (
+            {mine(seat) && (
               <span className="seat-actions">
                 {!ready && (
                   <button type="button" className="primary" onClick={() => act({ type: 'setReady', tableId, seat })}>
@@ -89,7 +117,7 @@ export function TableScreen({ tableId }: { tableId: string }) {
                   </button>
                 )}
                 <button type="button" onClick={() => act({ type: 'leaveTable', tableId, seat })}>
-                  Quitter la table
+                  {test ? LEAVE_TEST_SEAT : 'Quitter la table'}
                 </button>
               </span>
             )}
@@ -99,11 +127,34 @@ export function TableScreen({ tableId }: { tableId: string }) {
       <p className="hint">
         {mySeat === undefined
           ? 'Choisissez un siège libre.'
+          : test
+          ? TEST_SEATED_HINT
           : 'La partie commence quand les quatre joueurs sont assis et prêts. ' +
             'Avant, vous pouvez changer de siège ou quitter la table.'}
       </p>
       {error}
     </section>
+  );
+}
+
+/** Test mode (entry 9): « Jouer : N E S W », the held seats enabled, the shown one pressed. */
+function SeatSwitcher({ held, shown, onPick }: { held: Seat[]; shown: Seat | undefined; onPick: (seat: Seat) => void }) {
+  return (
+    <div className="seat-switcher" role="group" aria-label={PLAY_AS}>
+      <span>{PLAY_AS}</span>
+      {SEATS.map((seat) => (
+        <button
+          key={seat}
+          type="button"
+          aria-pressed={seat === shown}
+          aria-label={SEAT_NAMES[seat]}
+          disabled={!held.includes(seat)}
+          onClick={() => onPick(seat)}
+        >
+          {seat}
+        </button>
+      ))}
+    </div>
   );
 }
 
