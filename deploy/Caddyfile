@@ -1,5 +1,8 @@
-# Local Caddyfile: on localhost Caddy issues a certificate from its own local CA.
-# The production Caddyfile (stream_close_delay, etc.) comes with story 3.
+# One Caddyfile, local and production. On localhost Caddy issues a certificate from its own local CA;
+# on a public host name it obtains and renews a public one.
 {$PUBLIC_HOST:localhost} {
-	reverse_proxy app:8080
+	reverse_proxy app:8080 {
+		# A config reload would otherwise close every WebSocket at once, and disconnect every seat (AD-9).
+		stream_close_delay 5m
+	}
 }

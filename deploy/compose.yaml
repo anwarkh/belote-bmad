@@ -1,21 +1,57 @@
-# Local stack: docker compose -f deploy/compose.yaml up --build, then open https://localhost/
-# Configuration only through ADMIN_SECRET, DB_PATH, PUBLIC_HOST (read from the shell environment).
+# The one stack, local and production.
+# Local: docker compose -f deploy/compose.yaml up --build, then open https://localhost/
+# Production: deploy/deploy.sh starts this same file with the env file kept on the server.
+# Configuration only through ADMIN_SECRET, DB_PATH, PUBLIC_HOST.
+
+# Fixed project name: volumes are named after it, so the data follows the stack whatever the folder.
+# A local volume deploy_data from before this name is no longer used (it is not deleted).
+name: belote
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   app:
     build:
       context: ..
       dockerfile: Dockerfile
+    restart: unless-stopped
+    # The server drains in at most 8 s (application.properties, ShutdownSequence).
+    stop_grace_period: 10s
+    logging: *logging
     environment:
       DB_PATH: /data/belote.db
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
       ADMIN_SECRET: ${ADMIN_SECRET:-}
     volumes:
       - data:/data
+    # The JRE image has neither curl nor wget: plain HTTP over bash's /dev/tcp, and the status must be 200.
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          && printf 'GET /health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          && read -r _ status _ <&3
+          && [ "$$status" = 200 ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
 
   caddy:
     image: caddy:2.11
+    restart: unless-stopped
+    logging: *logging
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     environment:
       PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
     ports:

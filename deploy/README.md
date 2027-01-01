@@ -2,7 +2,7 @@
 
 L'application tourne en conteneurs Docker, avec le même `compose.yaml` en local et en production (NFR-8). Sa configuration passe uniquement par `ADMIN_SECRET`, `DB_PATH` et `PUBLIC_HOST`, et l'image ne contient ni secret ni code propre à l'hébergeur (NFR-10).
 
-Le déploiement lui-même, par `deploy.sh`, arrive avec l'entrée 1.3.
+`deploy/deploy.sh` déploie la révision commitée depuis le poste de l'auteur. La procédure pas à pas est conservée dans `deploy/private/`.
 
 ## Hébergement
 

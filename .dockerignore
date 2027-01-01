@@ -9,3 +9,6 @@ deploy
 **/dist
 **/target
 server/src/main/resources/static
+# Env files hold secrets: never in the build context, at any depth.
+**/.env
+**/*.env
