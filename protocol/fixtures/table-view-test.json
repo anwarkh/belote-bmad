@@ -1,0 +1,37 @@
+{
+  "type": "tableView",
+  "tableId": "Xq3vT0bW9mKpL2sYc7dRfA",
+  "version": 7,
+  "test": true,
+  "seat": "S",
+  "seats": [
+    { "seat": "N", "pseudo": "Camille", "ready": true },
+    { "seat": "E", "pseudo": "Camille", "ready": true },
+    { "seat": "S", "pseudo": "Camille", "ready": true },
+    { "seat": "W", "pseudo": "Camille", "ready": true }
+  ],
+  "game": {
+    "hand": ["7H", "9H", "AH", "8D", "TD", "JC", "QC", "8S"],
+    "phase": "BIDDING",
+    "dealer": "E",
+    "toAct": ["S"],
+    "turnRemainingMs": { "S": 12400 },
+    "bids": [{ "seat": "N", "value": 170, "trump": "S" }],
+    "recent": {
+      "lastMove": { "seat": "W", "action": { "kind": "pass" }, "auto": false }
+    },
+    "declarations": [],
+    "score": { "ns": 0, "ew": 0 },
+    "legalActions": [
+      { "kind": "pass" },
+      { "kind": "bid", "value": 180, "trump": "S" },
+      { "kind": "bid", "value": 180, "trump": "H" },
+      { "kind": "bid", "value": 180, "trump": "D" },
+      { "kind": "bid", "value": 180, "trump": "C" },
+      { "kind": "bid", "value": 250, "trump": "S" },
+      { "kind": "bid", "value": 250, "trump": "H" },
+      { "kind": "bid", "value": 250, "trump": "D" },
+      { "kind": "bid", "value": 250, "trump": "C" }
+    ]
+  }
+}

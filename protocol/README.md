@@ -173,7 +173,7 @@ Les identifiants du protocole sont en anglais.
   quelqu'un d'assis dès sa naissance. Une session déjà assise à une table (ou en train de s'y asseoir) reçoit
   `rejected ALREADY_SEATED`, et aucune table n'est créée.
 - **Une session, une table, un siège :** `takeSeat` d'une session déjà assise, à cette table ou à une autre, reçoit
-  `ALREADY_SEATED`.
+  `ALREADY_SEATED`. Seule exception : plusieurs sièges à sa propre table de test (entrée 9).
 - **Changer de siège :** avant la partie seulement. Le siège quitté devient libre, `to` est lié à la session avec
   `ready: false`, et chaque connexion reçoit une vue de `version` supérieure. `to` pris : `SEAT_TAKEN` ; partie
   commencée : `GAME_STARTED` ; `seat` non lié à la session : `NOT_YOUR_SEAT`.
@@ -212,5 +212,32 @@ Les identifiants du protocole sont en anglais.
 - **Côté client :** le client retient cette table. L'accueil propose alors « Retourner à votre table » (vers
   `/t/{tableId}`) à la place de « Créer une table ». Un `tableExit` de cette table l'oublie. Une table retenue qui a
   disparu mène au chemin `UNKNOWN_TABLE` habituel : retour à l'accueil avec le message.
-- **Hors périmètre :** `hello.watchSeats` reste `[]` et ignoré (entrée 9) ; pas de déduplication par `cmdId`
-  (AD-14), pas de pause de reconnexion ni de présence par siège (epic 4).
+- **Hors périmètre :** pas de déduplication par `cmdId` (AD-14), pas de pause de reconnexion ni de présence par
+  siège (epic 4).
+
+## Mode test (epic 3, entrée 9)
+
+| Fixture | Sens | Forme |
+| --- | --- | --- |
+| `create-table-test.json` | client → serveur | `{ type: "createTable", cmdId, test: true }` — crée une table de test (FR-42) |
+| `table-view-test.json` | serveur → client | `tableView` d'une table de test : `test: true` ; ici une seule session tient les quatre sièges |
+
+- **`createTable.test`** : optionnel ; `true` crée une table de test, absent (ou `false`) une table réelle. Une table
+  reste de test ou réelle pour toujours. Le client ne l'envoie que depuis l'adresse cachée `/?test` : rien dans
+  l'interface n'y mène.
+- **`tableView.test`** : `true` sur toute vue d'une table de test, assise ou non ; absent pour une table réelle.
+- **Plusieurs sièges :** à une table de test, une session déjà assise peut prendre d'autres sièges libres par
+  `takeSeat` (le client n'y propose pas `changeSeat` : on ajoute un siège par `takeSeat`, on le libère par
+  `leaveTable`) ; elle reçoit une vue par siège tenu sur chacune de ses connexions. Une session assise nulle part s'y
+  assoit comme à une table réelle. À une table réelle, ou à une autre table, `ALREADY_SEATED` reste la règle : une
+  session tient au plus une table (AD-8).
+- **Quitter un siège parmi plusieurs :** `leaveTable` libère ce siège seulement ; la session reste à la table avec ses
+  autres sièges et ses connexions, sans `tableExit`. Le départ du dernier siège est un départ ordinaire
+  (`tableExit LEFT`, fermeture si la table est vide). Une session qui expire avant la partie libère tous ses sièges.
+- **`hello.watchSeats`** : une connexion dont le `hello` porte des sièges reçoit la vue de chaque siège tenu par sa
+  session parmi eux ; quand sa session n'en tient aucun (pas encore, ou plus), elle reçoit la vue sans siège. `[]`
+  veut dire toutes les vues, comme avant. C'est la table qui choisit, seule à savoir quels sièges la session tient.
+  Le client l'envoie depuis `/t/{tableId}?seat=E` (N, E, S ou W), lu au chargement. Un onglet `?seat=E` voit donc
+  la table avant que E soit pris, et apprend que E est libéré.
+- **Compteurs (AD-10) :** `created`, `started` et `finished` d'une table de test sont comptés `kind = test`.
+- Règles, chrono, jeu automatique, absence (FR-47) et décompte sont ceux d'une partie réelle.

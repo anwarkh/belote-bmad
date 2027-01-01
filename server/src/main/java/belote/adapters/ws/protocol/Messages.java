@@ -90,9 +90,17 @@ public final class Messages {
         }
     }
 
-    /** Client to server: create a table. Answered by {@code tableCreated}. */
+    /**
+     * Client to server: create a table. Answered by {@code tableCreated}. {@code test} creates a test table (FR-42);
+     * absent, a real one.
+     */
     @JsonTypeName("createTable")
-    public record CreateTable(String cmdId) implements Command {
+    public record CreateTable(String cmdId, Boolean test) implements Command {
+
+        /** Whether a test table is asked for. Not named as a getter, so that it is no JSON property. */
+        public boolean asksForTest() {
+            return Boolean.TRUE.equals(test);
+        }
     }
 
     /** Server to client: the table asked for by {@code cmdId} exists. */
@@ -164,11 +172,12 @@ public final class Messages {
 
     /**
      * Server to client: a full view of a table (AD-6). A seat's view carries {@code seat} and, once the game has
-     * started, {@code game} with that seat's hand only; a watcher's view has neither.
+     * started, {@code game} with that seat's hand only; a watcher's view has neither. {@code test} is {@code true} on
+     * a test table's views (FR-42), absent otherwise.
      */
     @JsonTypeName("tableView")
     public record TableView(String tableId, long version, Seat seat, List<TableViews.SeatInfo> seats,
-            TableViews.Game game) implements Message {
+            TableViews.Game game, Boolean test) implements Message {
     }
 
     public static String typeOf(Message message) {

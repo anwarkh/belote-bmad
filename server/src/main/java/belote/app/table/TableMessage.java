@@ -1,6 +1,7 @@
 package belote.app.table;
 
 import java.util.Objects;
+import java.util.Set;
 
 import belote.app.TimerToken;
 import belote.domain.Action;
@@ -12,13 +13,22 @@ public sealed interface TableMessage {
     /**
      * Connection {@code connId} of session {@code sessionToken} follows the table: it gets a view on each change. A
      * table whose four seats are held by other sessions refuses it with {@code TABLE_FULL}, under {@code cmdId}.
+     * {@code watchSeats} are the seats of its {@code hello} (entry 9): it gets the views of the held seats among them,
+     * or the watcher view when it holds none of them. Empty: every seat.
      */
-    record Watch(String connId, String cmdId, String sessionToken, TableViewSink sink) implements TableMessage {
+    record Watch(String connId, String cmdId, String sessionToken, Set<Seat> watchSeats, TableViewSink sink)
+            implements TableMessage {
         public Watch {
             Objects.requireNonNull(connId, "connId");
             Objects.requireNonNull(cmdId, "cmdId");
             Objects.requireNonNull(sessionToken, "sessionToken");
+            watchSeats = Set.copyOf(Objects.requireNonNull(watchSeats, "watchSeats"));
             Objects.requireNonNull(sink, "sink");
+        }
+
+        /** A watch of every seat. */
+        public Watch(String connId, String cmdId, String sessionToken, TableViewSink sink) {
+            this(connId, cmdId, sessionToken, Set.of(), sink);
         }
     }
 

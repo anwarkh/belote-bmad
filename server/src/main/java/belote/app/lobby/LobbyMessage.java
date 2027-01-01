@@ -13,10 +13,7 @@ public sealed interface LobbyMessage {
     /** Timer types armed by the lobby (AD-5). */
     enum Timer { SESSION_EXPIRY }
 
-    /**
-     * A connection presents itself. {@code sessionToken} is {@code null} on a first visit. {@code watchSeats} are the
-     * seat codes the connection follows (AD-13); the lobby only carries them until tables exist (epic 3).
-     */
+    /** A connection presents itself. {@code sessionToken} is {@code null} on a first visit. */
     record Hello(String connId, String pseudo, String sessionToken, List<String> watchSeats, HelloReply reply)
             implements LobbyMessage {
 
@@ -48,9 +45,11 @@ public sealed interface LobbyMessage {
 
     /**
      * Session {@code sessionToken} creates a table (AD-8) and sits at N: the lobby starts its actor and publishes it.
-     * A session already seated or reserved at a table is refused {@code ALREADY_SEATED}.
+     * A session already seated or reserved at a table is refused {@code ALREADY_SEATED}. {@code test} creates a test
+     * table (FR-42), for good.
      */
-    record CreateTable(String cmdId, String sessionToken, CreateTableReply reply) implements LobbyMessage {
+    record CreateTable(String cmdId, String sessionToken, boolean test, CreateTableReply reply)
+            implements LobbyMessage {
 
         public CreateTable {
             Objects.requireNonNull(cmdId, "cmdId");
@@ -83,6 +82,19 @@ public sealed interface LobbyMessage {
     record SeatReleased(String sessionToken, String tableId) implements LobbyMessage {
 
         public SeatReleased {
+            Objects.requireNonNull(sessionToken, "sessionToken");
+            Objects.requireNonNull(tableId, "tableId");
+        }
+    }
+
+    /**
+     * Sent by a table each time it binds a seat to {@code sessionToken} (entry 9): the lobby records the session at
+     * {@code tableId} again when it holds no table, so a {@link SeatReleased} handled after that bind (a refused or
+     * left seat of the same table) cannot make it forget a seated session (AD-8).
+     */
+    record SeatTaken(String sessionToken, String tableId) implements LobbyMessage {
+
+        public SeatTaken {
             Objects.requireNonNull(sessionToken, "sessionToken");
             Objects.requireNonNull(tableId, "tableId");
         }
