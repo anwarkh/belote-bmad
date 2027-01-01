@@ -1,8 +1,10 @@
 package belote.adapters.ws;
 
 import java.io.IOException;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -63,6 +65,10 @@ import tools.jackson.databind.ObjectMapper;
  * {@link belote.app.table.TableDirectory} ({@code UNKNOWN_TABLE} otherwise). A connection follows at most one table:
  * {@code openTable} makes it a watcher of that table, and a lost connection is unwatched. A {@code tableExit} makes it
  * forget that table.
+ *
+ * <p>{@code hello.watchSeats} (entry 9) are kept on the connection and passed in every {@link TableMessage.Watch} it
+ * sends. The table alone chooses the views of each watcher: only it knows which seats the session holds. This adapter
+ * filters nothing.
  *
  * <p>Logs carry only the opaque connection id: never a pseudo, a token or a payload (AD-7).
  */
@@ -146,6 +152,7 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         List<String> seats = hello.watchSeats().stream().map(Enum::name).toList();
+        connection.watchSeats(hello.watchSeats().stream().map(TableViews::seat).toList());
         lobby.tell(new LobbyMessage.Hello(connection.id, hello.pseudo(), hello.sessionToken(), seats,
                 new Reply(connection)));
     }
@@ -183,14 +190,16 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         Sink sink = connection.sink;
         switch (command) {
             case CreateTable create ->
-                    lobby.tell(new LobbyMessage.CreateTable(create.cmdId(), token, new CreateReply(connection)));
+                    lobby.tell(new LobbyMessage.CreateTable(create.cmdId(), token, create.asksForTest(),
+                            new CreateReply(connection)));
             case OpenTable open -> withTable(connection, open.cmdId(), open.tableId(),
-                    table -> connection.watch(table, new TableMessage.Watch(connection.id, open.cmdId(), token, sink)));
+                    table -> connection.watch(table, new TableMessage.Watch(connection.id, open.cmdId(), token,
+                            connection.watchSeats(), sink)));
             case TakeSeat take -> {
                 // The connection follows the table it sits at, through its own watch: one table per connection, and
                 // unwatched on close. Told before the lobby forwards the seat, so the table knows the watcher first.
                 lobby.tables().find(take.tableId()).ifPresent(table -> connection.watchIfNotWatching(table,
-                        new TableMessage.Watch(connection.id, take.cmdId(), token, sink)));
+                        new TableMessage.Watch(connection.id, take.cmdId(), token, connection.watchSeats(), sink)));
                 lobby.tell(new LobbyMessage.TakeSeat(take.cmdId(), token, take.tableId(),
                         TableViews.seat(take.seat()), sink));
             }
@@ -367,6 +376,8 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
         private String token;
         private boolean gone;
         private TableActor watched;
+        /** The seats of the hello's {@code watchSeats}; empty for every seat. */
+        private Set<Seat> watchSeats = Set.of();
         Sink sink;
 
         Connection(String id, WebSocketSession session) {
@@ -380,6 +391,15 @@ public final class GameWebSocketHandler extends TextWebSocketHandler {
             }
             state = State.HELLO_PENDING;
             return true;
+        }
+
+        synchronized void watchSeats(List<Seat> seats) {
+            watchSeats = seats.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(seats));
+        }
+
+        /** The seats of the hello's {@code watchSeats}, handed to the table in each watch; empty for every seat. */
+        synchronized Set<Seat> watchSeats() {
+            return watchSeats;
         }
 
         synchronized boolean isWelcomed() {

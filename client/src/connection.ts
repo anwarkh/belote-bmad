@@ -7,11 +7,13 @@ import {
   type CommandInput,
   type Hello,
   type Rejected,
+  type Seat,
   type TableCommand,
   type TableCreated,
   type TableExit,
   type TableView,
 } from './protocol';
+import { tableIdOf, watchSeatOf } from './router';
 import { store as appStore, type ConnectionStatus, type Store, type Versioned } from './store';
 
 /** Mirrors the server's `belote.app.Timing`. */
@@ -56,6 +58,11 @@ export type ConnectionDeps = {
   storage: KeyValueStorage;
   timers: Timers;
   newCmdId: () => string;
+  /**
+   * The seats this page follows, sent as `hello.watchSeats` (entry 9): read once, at the first `start()`. Absent or
+   * empty: every seat the session holds.
+   */
+  watchSeats?: () => readonly Seat[];
 };
 
 /**
@@ -79,7 +86,14 @@ export type Connection = {
   subscribe(listener: (event: ConnectionEvent) => void): () => void;
 };
 
-export function createConnection({ store, openSocket, storage, timers, newCmdId }: ConnectionDeps): Connection {
+export function createConnection({
+  store,
+  openSocket,
+  storage,
+  timers,
+  newCmdId,
+  watchSeats,
+}: ConnectionDeps): Connection {
   // Each socket is one generation. Callbacks from an older generation are ignored (client-side TimerToken).
   let generation = 0;
   let running = false;
@@ -91,6 +105,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
   let attempt = 0;
   let chosen: string | null = null; // the pseudo of this start(): typed, or the stored one
   let lastOpen: { cmdId: string; tableId: string } | null = null; // the last openTable sent
+  let watched: Seat[] | null = null; // the hello's watchSeats, read at the first start()
   const listeners = new Set<(event: ConnectionEvent) => void>();
 
   function read(key: string): string | null {
@@ -234,9 +249,10 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
       if (gen !== generation) return;
       const token = read(TOKEN_KEY);
       const sent = chosen ?? '';
+      const seats = [...(watched ?? [])];
       const hello: Hello = token
-        ? { type: 'hello', pseudo: sent, sessionToken: token, watchSeats: [] }
-        : { type: 'hello', pseudo: sent, watchSeats: [] };
+        ? { type: 'hello', pseudo: sent, sessionToken: token, watchSeats: seats }
+        : { type: 'hello', pseudo: sent, watchSeats: seats };
       send(current, hello);
     };
     current.onmessage = (event) => {
@@ -253,6 +269,7 @@ export function createConnection({ store, openSocket, storage, timers, newCmdId 
   return {
     start(pseudo) {
       if (running) return;
+      watched ??= [...(watchSeats?.() ?? [])];
       const typed = pseudo?.trim();
       chosen = typed || read(PSEUDO_KEY) || null;
       if (chosen === null) {
@@ -303,6 +320,11 @@ export const connection: Connection = createConnection({
     clearInterval: (id) => window.clearInterval(id as number),
   },
   newCmdId: nextCmdId,
+  // `/t/{tableId}?seat=E` follows that seat only (entry 9); read once, at load.
+  watchSeats: () => {
+    const seat = tableIdOf(window.location.pathname) !== null ? watchSeatOf(window.location.search) : null;
+    return seat === null ? [] : [seat];
+  },
 });
 
 let cmdPrefix: string | null = null;

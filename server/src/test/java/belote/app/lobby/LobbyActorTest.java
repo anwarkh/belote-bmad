@@ -101,7 +101,7 @@ class LobbyActorTest {
         store.failNextIncrement();
 
         BlockingQueue<String> replies = new LinkedBlockingQueue<>();
-        lobby.tell(new CreateTable("c-1", "token-1", new CreateTableReply() {
+        lobby.tell(new CreateTable("c-1", "token-1", false, new CreateTableReply() {
             @Override
             public void created(String id, String tableId) {
                 replies.add("created:" + tableId);
@@ -193,6 +193,120 @@ class LobbyActorTest {
             views.put(entry.getKey(), view);
         }
         return views;
+    }
+
+    // --- test tables (entry 9) ---------------------------------------------------------------------------
+
+    @Test
+    void aTestTableCountsCreatedAsTestAndIsPublishedAsSuch() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+
+        assertThat(createTable("c-1", "token-1", true)).isEqualTo("created:c-1:table-1");
+        assertThat(createTable("c-2", "token-2")).isEqualTo("created:c-2:table-2");
+
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.TEST)).isEqualTo(1);
+        assertThat(store.count(CounterIncrement.Event.CREATED, CounterIncrement.Kind.REAL)).isEqualTo(1);
+        assertThat(lobby.tables().isTest("table-1")).isTrue();
+        assertThat(lobby.tables().isTest("table-2")).isFalse();
+        TableView view = watch(new Recorder(), "conn-1", "token-1", "table-1");
+        assertThat(view.test()).isTrue();
+        assertThat(view.seat()).contains(Seat.N);
+        assertThat(watch(new Recorder(), "conn-2", "token-2", "table-2").test()).isFalse();
+    }
+
+    @Test
+    void aSessionSeatedAtItsTestTableTakesMoreSeatsThereButStillHoldsOneTable() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        hello("conn-3", "Eve", null);
+        createTable("c-1", "token-1", true);
+        createTable("c-2", "token-3");
+        Recorder camille = new Recorder();
+        watch(camille, "conn-1", "token-1", "table-1");
+
+        lobby.tell(new TakeSeat("c-3", "token-1", "table-1", Seat.E, camille));
+        assertThat(((TableView) camille.next()).seat()).contains(Seat.N);
+        assertThat(((TableView) camille.next()).seat()).contains(Seat.E);
+
+        // Anyone with the link sits at a free seat of a test table, as at a real one, then may take another.
+        Recorder dominique = new Recorder();
+        watch(dominique, "conn-2", "token-2", "table-1");
+        lobby.tell(new TakeSeat("c-4", "token-2", "table-1", Seat.S, dominique));
+        assertThat(((TableView) dominique.next()).seat()).contains(Seat.S);
+        lobby.tell(new TakeSeat("c-5", "token-2", "table-1", Seat.W, dominique));
+        assertThat(((TableView) dominique.next()).seat()).contains(Seat.S);
+        assertThat(((TableView) dominique.next()).seat()).contains(Seat.W);
+
+        // A taken seat is refused by the table, and the session stays seated there.
+        lobby.tell(new TakeSeat("c-6", "token-1", "table-1", Seat.S, camille));
+        assertThat(drainViews(camille)).isEqualTo("c-6:SEAT_TAKEN");
+        // Still one table per session (AD-8): elsewhere, ALREADY_SEATED with the test table's id.
+        assertThat(createTable("c-7", "token-1")).isEqualTo("rejected:c-7:ALREADY_SEATED:table-1");
+        lobby.tell(new TakeSeat("c-8", "token-1", "table-2", Seat.E, camille));
+        assertThat(camille.next()).isEqualTo("c-8:ALREADY_SEATED:table-1");
+    }
+
+    @Test
+    void leavingOneOfSeveralSeatsKeepsTheSessionAtItsTestTableUntilItsLastSeat() throws Exception {
+        hello("conn-1", "Camille", null);
+        createTable("c-1", "token-1", true);
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        Recorder camille = new Recorder();
+        watch(camille, "conn-1", "token-1", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-1", "table-1", Seat.E, camille));
+        camille.next();
+        camille.next();
+
+        table.tell(new TableMessage.Leave("c-3", "token-1", Seat.E, camille));
+        assertThat(((TableView) camille.next()).seat()).contains(Seat.N);
+        assertThat(createTable("c-4", "token-1")).isEqualTo("rejected:c-4:ALREADY_SEATED:table-1");
+
+        table.tell(new TableMessage.Leave("c-5", "token-1", Seat.N, camille));
+        assertThat(camille.next()).isEqualTo("exit:table-1:LEFT");
+        assertThat(createTable("c-6", "token-1")).isEqualTo("created:c-6:table-2");
+    }
+
+    /**
+     * Leave then sit again at a test table: the release of the left seat may reach the lobby after the new seat is
+     * bound. The table tells that bind back ({@code SeatTaken}), so the lobby still knows the session is seated (AD-8).
+     */
+    @Test
+    void aReleaseHandledAfterALaterBindAtTheSameTableKeepsTheSessionSeated() throws Exception {
+        hello("conn-1", "Camille", null);
+        hello("conn-2", "Dominique", null);
+        createTable("c-1", "token-1", true);
+        TableActor table = lobby.tables().find("table-1").orElseThrow();
+        Recorder dominique = new Recorder();
+        watch(dominique, "conn-2", "token-2", "table-1");
+        lobby.tell(new TakeSeat("c-2", "token-2", "table-1", Seat.W, dominique));
+        assertThat(((TableView) dominique.next()).seat()).contains(Seat.W);
+
+        for (int round = 0; round < 20; round++) {
+            Seat from = round % 2 == 0 ? Seat.N : Seat.E;
+            Seat to = round % 2 == 0 ? Seat.E : Seat.N;
+            Recorder camille = new Recorder();
+            table.tell(new TableMessage.Leave("l-" + round, "token-1", from, camille));
+            lobby.tell(new TakeSeat("t-" + round, "token-1", "table-1", to, camille));
+            Recorder check = new Recorder();
+            TableView seen = watch(check, "conn-check-" + round, "token-1", "table-1");
+            while (seen.seat().isEmpty()) {
+                seen = (TableView) check.next();
+            }
+            assertThat(seen.seat()).contains(to);
+            table.tell(new TableMessage.Unwatch("conn-check-" + round));
+            assertThat(createTable("c-x" + round, "token-1"))
+                    .as("round %d", round).isEqualTo("rejected:c-x" + round + ":ALREADY_SEATED:table-1");
+        }
+    }
+
+    /** Skips the views queued on {@code recorder} and returns its next other event. */
+    private static Object drainViews(Recorder recorder) throws InterruptedException {
+        Object next = recorder.next();
+        while (next instanceof TableView) {
+            next = recorder.next();
+        }
+        return next;
     }
 
     @Test
@@ -679,8 +793,13 @@ class LobbyActorTest {
      * or {@code rejected:<cmdId>:ALREADY_SEATED:<tableId>}.
      */
     private String createTable(String cmdId, String token) throws InterruptedException {
+        return createTable(cmdId, token, false);
+    }
+
+    /** {@link #createTable(String, String)} of a test table when {@code test}. */
+    private String createTable(String cmdId, String token, boolean test) throws InterruptedException {
         BlockingQueue<String> replies = new LinkedBlockingQueue<>();
-        lobby.tell(new CreateTable(cmdId, token, new CreateTableReply() {
+        lobby.tell(new CreateTable(cmdId, token, test, new CreateTableReply() {
             @Override
             public void created(String id, String tableId) {
                 replies.add("created:" + id + ":" + tableId);

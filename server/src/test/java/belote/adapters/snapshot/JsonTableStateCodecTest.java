@@ -130,6 +130,16 @@ class JsonTableStateCodecTest {
         }
     }
 
+    @Test
+    void theTestFlagRoundTrips() {
+        TableState test = TableState.forTest();
+        assertRoundTrip(test);
+        assertThat(codec.decode(codec.encode(test)).test()).isTrue();
+        GameState game = Engine.newGame(7L);
+        assertRoundTrip(new TableState(Optional.of(game), SEATED, Optional.empty(), 12, true));
+        assertThat(codec.decode(codec.encode(table(game, Optional.empty()))).test()).isFalse();
+    }
+
     private void assertRoundTrip(TableState state) {
         String payload = codec.encode(state);
         assertThat(codec.decode(payload)).isEqualTo(state);

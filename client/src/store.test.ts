@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createStore } from './store';
+import { createStore, remainingSeconds, viewReceivedAt } from './store';
 
 const view = (version: number, tableId = 't-1') => ({ version, tableId });
 
@@ -98,6 +98,53 @@ describe('store', () => {
 
     expect(store.applyTableView('E', view(4))).toBe(true);
     expect(store.getSnapshot().tableViews).toEqual({ E: view(4) });
+  });
+
+  it('an older view of a seat the view still gives to the same pseudo is kept: several seats of a test table', () => {
+    const store = createStore();
+    const seats = (e?: string) => [
+      { seat: 'N' as const, pseudo: 'Camille' },
+      { seat: 'E' as const, pseudo: e },
+    ];
+    store.applyTableView('N', { ...view(3), seats: seats('Camille') });
+    store.applyTableView('E', { ...view(3), seats: seats('Camille') });
+
+    store.applyTableView('N', { ...view(4), seats: seats('Camille') });
+    expect(Object.keys(store.getSnapshot().tableViews)).toEqual(['N', 'E']);
+
+    // E left: the next view gives it to nobody, so its older view goes.
+    store.applyTableView('N', { ...view(5), seats: seats(undefined) });
+    expect(Object.keys(store.getSnapshot().tableViews)).toEqual(['N']);
+  });
+
+  it('a newer watcher view drops the older seat views: a ?seat= tab whose seat was freed', () => {
+    const store = createStore();
+    store.setSeatedTableId('t-1');
+    store.applyTableView('E', { ...view(3), test: true });
+
+    expect(store.applyTableView(null, { ...view(4), test: true })).toBe(true);
+    expect(store.getSnapshot().tableViews).toEqual({});
+    expect(store.getSnapshot().watcherView).toEqual({ ...view(4), test: true });
+    // At a test table the session may still hold other seats: the table stays remembered.
+    expect(store.getSnapshot().seatedTableId).toBe('t-1');
+  });
+
+  it('stamps a view when applied: read 5 s later, its countdown is 5 s less', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(100_000);
+      const store = createStore();
+      const seatView = { ...view(3), turnRemainingMs: { S: 12_400 } };
+      store.applyTableView('S', seatView);
+
+      vi.setSystemTime(105_000); // a seat picked in « Jouer : » 5 s later
+      const received = viewReceivedAt(seatView);
+      expect(received).toBe(100_000);
+      expect(remainingSeconds(seatView.turnRemainingMs, received!, Date.now())).toEqual({ S: 8 });
+      expect(remainingSeconds(seatView.turnRemainingMs, Date.now(), Date.now())).toEqual({ S: 13 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('sets the home notice once and clears it', () => {

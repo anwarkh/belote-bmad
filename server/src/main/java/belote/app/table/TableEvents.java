@@ -10,6 +10,10 @@ public interface TableEvents {
     /** No one to tell: a table outside any lobby (tests). */
     TableEvents NONE = new TableEvents() {
         @Override
+        public void seatTaken(String sessionToken) {
+        }
+
+        @Override
         public void seatLeft(String sessionToken) {
         }
 
@@ -17,6 +21,12 @@ public interface TableEvents {
         public void closed() {
         }
     };
+
+    /**
+     * A seat was just bound to session {@code sessionToken}: the lobby records it at this table again if it holds no
+     * table, so a release that reached it after this bind cannot make it forget a seated session (AD-8).
+     */
+    void seatTaken(String sessionToken);
 
     /** Session {@code sessionToken} left its seat before the game: the lobby releases it. */
     void seatLeft(String sessionToken);

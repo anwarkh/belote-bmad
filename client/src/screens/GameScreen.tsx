@@ -16,6 +16,7 @@ import {
 } from '../labels';
 import type { Game, LegalAction, Seat, Suit, TableView, TrickInfo } from '../protocol';
 import { SUITS } from '../protocol';
+import { remainingSeconds, viewReceivedAt } from '../store';
 import { Card } from './Card';
 
 /** Seats around the table as seen from `seat` (display only): turn order N → W → S → E is counter-clockwise. */
@@ -37,15 +38,15 @@ function sortHand(hand: string[]): string[] {
 const COUNTDOWN_TICK_MS = 250;
 
 /**
- * Each acting seat's remaining turn time, in whole seconds, counted down from the moment `view` was received. The
- * view carries remaining times only (`turnRemainingMs`), never a date.
+ * Each acting seat's remaining turn time, in whole seconds, counted down from the moment the store received `view`
+ * (the first render when it has no stamp). The view carries remaining times only (`turnRemainingMs`), never a date.
  */
 function useCountdown(view: TableView, game: Game): Partial<Record<Seat, number>> {
-  const [received, setReceived] = useState(() => ({ view, at: Date.now() }));
-  if (received.view !== view) {
-    setReceived({ view, at: Date.now() }); // a new view restarts the countdown from its own remaining times
-  }
   const [now, setNow] = useState(() => Date.now());
+  const [firstSeen, setFirstSeen] = useState(() => ({ view, at: Date.now() }));
+  if (firstSeen.view !== view) {
+    setFirstSeen({ view, at: Date.now() });
+  }
   const counting = game.turnRemainingMs !== undefined;
   useEffect(() => {
     if (!counting) return;
@@ -53,12 +54,8 @@ function useCountdown(view: TableView, game: Game): Partial<Record<Seat, number>
     return () => clearInterval(timer);
   }, [counting]);
 
-  const elapsed = Math.max(0, now - received.at);
-  const seconds: Partial<Record<Seat, number>> = {};
-  for (const [seat, ms] of Object.entries(game.turnRemainingMs ?? {}) as [Seat, number][]) {
-    seconds[seat] = Math.ceil(Math.max(0, ms - elapsed) / 1000);
-  }
-  return seconds;
+  const received = viewReceivedAt(view) ?? firstSeen.at;
+  return remainingSeconds(game.turnRemainingMs, received, Math.max(now, received));
 }
 
 type GameScreenProps = {

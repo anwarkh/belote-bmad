@@ -69,8 +69,17 @@ import belote.domain.Seat;
  * every message with {@link #UNKNOWN_TABLE} (a {@code TakeSeat} also runs its {@code onRefused}), until the lobby
  * stops it. A table whose four seats are held by other sessions refuses a new watcher with {@link #TABLE_FULL}.
  *
+ * <p>Test tables (entry 9, FR-42): a table born {@code test} stays so. There a session may hold several seats; a leave
+ * of one of them frees that seat only, and only its last seat is a leave as above. Its counters are {@code kind = test}
+ * (AD-10). Rules, chrono, auto-play and absence are those of a real table.
+ *
+ * <p>Every seat bound ({@code TakeSeat}, the new seat of a {@code ChangeSeat}) is told to the lobby through
+ * {@link TableEvents#seatTaken}, so a release handled after it cannot make the lobby forget the session (AD-8). Each
+ * watcher of a test table may name seats ({@link Watch#watchSeats()}, entry 9): it gets the views of the held seats
+ * among them, or the watcher view when the session holds none of them. A real table ignores them.
+ *
  * <p>Expired sessions (entry 11): the lobby tells {@link SessionExpired} when a session that holds this table
- * expires. Before the game its seat is freed exactly as by a leave, the last one freed closing the table. Once the
+ * expires. Before the game its seats are freed exactly as by a leave, the last one freed closing the table. Once the
  * game has started, {@code GAME_OVER} included, nothing changes: the seat stays bound to the token, auto-play plays
  * for it, and a return with that token finds its seat again.
  *
@@ -109,10 +118,6 @@ public final class TableActor extends Actor<TableMessage> {
 
     private static final Logger log = LoggerFactory.getLogger(TableActor.class);
 
-    private static final List<CounterIncrement> STARTED =
-            List.of(CounterIncrement.of(CounterIncrement.Event.STARTED, CounterIncrement.Kind.REAL));
-    private static final List<CounterIncrement> FINISHED =
-            List.of(CounterIncrement.of(CounterIncrement.Event.FINISHED, CounterIncrement.Kind.REAL));
 
     private final String tableId;
     private final LongSupplier seeds;
@@ -139,17 +144,29 @@ public final class TableActor extends Actor<TableMessage> {
      * @param scheduler arms the turn and display timers (AD-5)
      * @param snapshots saves each change and deletes the snapshot on close (AD-3)
      * @param codec     encodes each change into its snapshot payload
+     * @param test      whether this is a test table (FR-42), for good
      */
     public TableActor(String tableId, String creatorToken, String creatorPseudo, TableEvents events,
-            LongSupplier seeds, Clock clock, Scheduler scheduler, SnapshotStore snapshots, TableStateCodec codec) {
-        this(tableId, TableState.INITIAL.withSeat(Seat.N, SeatState.bound(creatorToken, creatorPseudo)), events,
+            LongSupplier seeds, Clock clock, Scheduler scheduler, SnapshotStore snapshots, TableStateCodec codec,
+            boolean test) {
+        this(tableId, initial(test).withSeat(Seat.N, SeatState.bound(creatorToken, creatorPseudo)), events,
                 seeds, clock, scheduler, snapshots, codec);
     }
 
     /** A table with its four seats free (tests of the table alone). */
     TableActor(String tableId, TableEvents events, LongSupplier seeds, Clock clock, Scheduler scheduler,
             SnapshotStore snapshots, TableStateCodec codec) {
-        this(tableId, TableState.INITIAL, events, seeds, clock, scheduler, snapshots, codec);
+        this(tableId, events, seeds, clock, scheduler, snapshots, codec, false);
+    }
+
+    /** A real or test table with its four seats free (tests of the table alone). */
+    TableActor(String tableId, TableEvents events, LongSupplier seeds, Clock clock, Scheduler scheduler,
+            SnapshotStore snapshots, TableStateCodec codec, boolean test) {
+        this(tableId, initial(test), events, seeds, clock, scheduler, snapshots, codec);
+    }
+
+    private static TableState initial(boolean test) {
+        return test ? TableState.forTest() : TableState.INITIAL;
     }
 
     private TableActor(String tableId, TableState initial, TableEvents events, LongSupplier seeds, Clock clock,
@@ -226,21 +243,39 @@ public final class TableActor extends Actor<TableMessage> {
             refuseWatch(watch, TABLE_FULL);
             return;
         }
-        Watcher watcher = new Watcher(watch.sessionToken(), watch.sink());
+        Watcher watcher = new Watcher(watch.sessionToken(), watch.watchSeats(), watch.sink());
         watchers.put(watch.connId(), watcher);
         send(watcher);
     }
 
+    /**
+     * Binds the free {@code seat} to the session. At a real table a session holds one seat at most; at a test table it
+     * may hold several. A refusal releases the lobby's reservation, except for a session already seated at this test
+     * table: it stays seated.
+     */
     private void onTakeSeat(TakeSeat take) {
-        String refusal = !state.seatsOf(take.sessionToken()).isEmpty() ? ALREADY_SEATED
+        boolean seatedHere = !state.seatsOf(take.sessionToken()).isEmpty();
+        String refusal = seatedHere && !state.test() ? ALREADY_SEATED
                 : !state.seat(take.seat()).isEmpty() ? SEAT_TAKEN
                 : null;
         if (refusal != null) {
-            take.onRefused().run();
+            if (!(seatedHere && state.test())) {
+                take.onRefused().run();
+            }
             reject(take.sink(), take.cmdId(), refusal);
             return;
         }
-        change(state.withSeat(take.seat(), SeatState.bound(take.sessionToken(), take.pseudo())), List.of());
+        bind(state.withSeat(take.seat(), SeatState.bound(take.sessionToken(), take.pseudo())), take.sessionToken());
+    }
+
+    /**
+     * Saves {@code next}, where a seat was just bound to {@code token}, tells the lobby ({@link TableEvents#seatTaken})
+     * and only then adopts it: the lobby knows before any view goes out, as for a leave.
+     */
+    private void bind(TableState next, String token) {
+        TableState saved = persist(next, List.of());
+        events.seatTaken(token);
+        adopt(saved);
     }
 
     private void onSetReady(SetReady ready) {
@@ -261,7 +296,7 @@ public final class TableActor extends Actor<TableMessage> {
             return;
         }
         long seed = seeds.getAsLong();
-        change(next.withGame(Engine.newGame(seed)), STARTED);
+        change(next.withGame(Engine.newGame(seed)), counted(CounterIncrement.Event.STARTED));
         log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                 .addKeyValue("seed", seed).log("game started");
     }
@@ -277,8 +312,8 @@ public final class TableActor extends Actor<TableMessage> {
             reject(move.sink(), move.cmdId(), refusal);
             return;
         }
-        change(state.withSeat(move.seat(), SeatState.EMPTY)
-                .withSeat(move.to(), SeatState.bound(from.sessionToken(), from.pseudo())), List.of());
+        bind(state.withSeat(move.seat(), SeatState.EMPTY)
+                .withSeat(move.to(), SeatState.bound(from.sessionToken(), from.pseudo())), from.sessionToken());
     }
 
     /**
@@ -296,22 +331,35 @@ public final class TableActor extends Actor<TableMessage> {
         freeSeat(leave.seat(), leave.sessionToken());
     }
 
-    /** Before the game, the expired session's seat is freed as by a leave; during the game nothing changes. */
+    /**
+     * Before the game, every seat of the expired session is freed as by a leave, one change each (several only at a
+     * test table); during the game nothing changes.
+     */
     private void onSessionExpired(SessionExpired expired) {
-        List<Seat> seats = state.seatsOf(expired.sessionToken());
-        if (state.game().isPresent() || seats.isEmpty()) {
+        if (state.game().isPresent()) {
             return;
         }
-        freeSeat(seats.getFirst(), expired.sessionToken()); // before the game a session holds one seat at most
+        for (Seat seat : state.seatsOf(expired.sessionToken())) {
+            if (closed) {
+                return;
+            }
+            freeSeat(seat, expired.sessionToken());
+        }
     }
 
     /**
-     * Frees {@code seat}, bound to {@code token}: the lobby is told first, then every connection of {@code token}
-     * gets {@code exit LEFT}, then the others get one view, or {@code exit CLOSED} when nobody is seated any more.
-     * The snapshot is saved, or deleted for a close, before anybody is told: a store failure changes nothing.
+     * Frees {@code seat}, bound to {@code token}. When {@code token} still holds another seat here (a test table), it
+     * is only a change: saved, adopted, shown to every watcher. Otherwise it is a leave: the lobby is told first, then
+     * every connection of {@code token} gets {@code exit LEFT}, then the others get one view, or {@code exit CLOSED}
+     * when nobody is seated any more. The snapshot is saved, or deleted for a close, before anybody is told: a store
+     * failure changes nothing.
      */
     private void freeSeat(Seat seat, String token) {
         TableState next = state.withSeat(seat, SeatState.EMPTY);
+        if (!next.seatsOf(token).isEmpty()) {
+            change(next, List.of());
+            return;
+        }
         boolean last = next.noneSeated();
         TableState saved = last ? null : persist(next, List.of());
         if (last) {
@@ -350,8 +398,8 @@ public final class TableActor extends Actor<TableMessage> {
             displayTimer.cancel();
             displayTimer = null;
         }
-        last.seats().stream().filter(seat -> !seat.isEmpty())
-                .forEach(seat -> events.seatLeft(seat.sessionToken()));
+        last.seats().stream().filter(seat -> !seat.isEmpty()).map(SeatState::sessionToken).distinct()
+                .forEach(events::seatLeft);
         List<Watcher> remaining = List.copyOf(watchers.values());
         watchers.clear();
         remaining.forEach(watcher -> watcher.sink().exit(tableId, reason));
@@ -463,13 +511,19 @@ public final class TableActor extends Actor<TableMessage> {
             return;
         }
         TableState saved = persist(playedOut ? after.withPause(Pause.TRICK) : after,
-                next.phase() == Phase.GAME_OVER ? FINISHED : List.of());
+                next.phase() == Phase.GAME_OVER ? counted(CounterIncrement.Event.FINISHED) : List.of());
         deadlines.remove(seat); // once saved: a failed save keeps the seat's chrono as it was
         adopt(saved);
         if (playedOut) {
             log.atInfo().addKeyValue("tableId", tableId).addKeyValue("version", state.version())
                     .addKeyValue("phase", next.phase().name()).log("deal played out");
         }
+    }
+
+    /** The increment of {@code event} for this table's kind (AD-10): {@code test} for a test table. */
+    private List<CounterIncrement> counted(CounterIncrement.Event event) {
+        return List.of(CounterIncrement.of(event,
+                state.test() ? CounterIncrement.Kind.TEST : CounterIncrement.Kind.REAL));
     }
 
     /** Saves {@code next} at the next version with {@code increments}, then adopts it ({@link #adopt}). */
@@ -539,27 +593,38 @@ public final class TableActor extends Actor<TableMessage> {
     }
 
     private void send(Watcher watcher) {
-        for (TableView view : viewsFor(watcher.sessionToken())) {
+        for (TableView view : viewsFor(watcher.sessionToken(), watcher.watchSeats())) {
             watcher.sink().view(view);
         }
     }
 
-    /** One view per seat bound to {@code token}, or the watcher view when it holds none (AD-6, AD-13). */
+    /** {@link #viewsFor(String, Set)} for a watcher of every seat. */
     List<TableView> viewsFor(String token) {
+        return viewsFor(token, Set.of());
+    }
+
+    /**
+     * One view per seat bound to {@code token}, or the watcher view when it holds none (AD-6, AD-13). At a test table,
+     * with {@code watchSeats} (entry 9), only the held seats among them; the watcher view when it holds none of them,
+     * so a tab of a seat not held, yet or any more, still sees the table. A real table ignores {@code watchSeats}.
+     */
+    List<TableView> viewsFor(String token, Set<Seat> watchSeats) {
         List<TableView.SeatSummary> summaries = new ArrayList<>(Seat.values().length);
         for (Seat seat : Seat.values()) {
             SeatState seatState = state.seat(seat);
             summaries.add(new TableView.SeatSummary(seat, Optional.ofNullable(seatState.pseudo()), seatState.ready()));
         }
-        List<Seat> seats = state.seatsOf(token);
+        List<Seat> seats = state.seatsOf(token).stream()
+                .filter(seat -> !state.test() || watchSeats.isEmpty() || watchSeats.contains(seat)).toList();
         if (seats.isEmpty()) {
             return List.of(new TableView(tableId, state.version(), Optional.empty(), summaries, Optional.empty(),
-                    Map.of(), Optional.empty()));
+                    Map.of(), Optional.empty(), state.test()));
         }
         Map<Seat, Long> remaining = state.game().isPresent() ? turnRemainingMs() : Map.of();
         return seats.stream()
                 .map(seat -> new TableView(tableId, state.version(), Optional.of(seat), summaries,
-                        state.game().map(game -> Engine.viewFor(game, seat)), remaining, state.pause()))
+                        state.game().map(game -> Engine.viewFor(game, seat)), remaining, state.pause(),
+                        state.test()))
                 .toList();
     }
 
@@ -584,6 +649,7 @@ public final class TableActor extends Actor<TableMessage> {
         sink.rejected(cmdId, code);
     }
 
-    private record Watcher(String sessionToken, TableViewSink sink) {
+    /** One connection following the table: its session, the seats of its {@code hello} (empty: every seat). */
+    private record Watcher(String sessionToken, Set<Seat> watchSeats, TableViewSink sink) {
     }
 }

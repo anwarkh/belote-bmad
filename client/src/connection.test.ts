@@ -164,6 +164,60 @@ describe('return visit', () => {
   });
 });
 
+describe('watchSeats (entry 9)', () => {
+  function connectionWatching(read: () => readonly ('N' | 'E' | 'S' | 'W')[]): Connection {
+    return createConnection({
+      store,
+      openSocket: () => {
+        const socket = new FakeSocket();
+        sockets.push(socket);
+        return socket;
+      },
+      storage,
+      timers: {
+        setTimeout: (callback, ms) => setTimeout(callback, ms),
+        clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+        setInterval: (callback, ms) => setInterval(callback, ms),
+        clearInterval: (id) => clearInterval(id as ReturnType<typeof setInterval>),
+      },
+      newCmdId: () => `cmd-${++cmdCounter}`,
+      watchSeats: read,
+    });
+  }
+
+  it('the hello carries the seats of the page, read once at the first start, on every reconnection', () => {
+    const read = vi.fn(() => ['E'] as const);
+    const watching = connectionWatching(read);
+    try {
+      watching.start('Camille');
+      last().open();
+      expect(last().sent).toEqual([{ type: 'hello', pseudo: 'Camille', watchSeats: ['E'] }]);
+      last().receive(WELCOME);
+
+      last().serverClose();
+      vi.advanceTimersByTime(1_000);
+      last().open();
+      expect(last().sent).toEqual([
+        { type: 'hello', pseudo: 'Camille', sessionToken: FIXTURE_TOKEN, watchSeats: ['E'] },
+      ]);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      watching.stop();
+    }
+  });
+
+  it('without seats the hello follows every seat', () => {
+    const watching = connectionWatching(() => []);
+    try {
+      watching.start('Camille');
+      last().open();
+      expect(last().sent).toEqual([{ type: 'hello', pseudo: 'Camille', watchSeats: [] }]);
+    } finally {
+      watching.stop();
+    }
+  });
+});
+
 describe('heartbeat', () => {
   it('sends ping every second while connected', () => {
     connection.start('Camille');
