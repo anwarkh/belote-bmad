@@ -1,0 +1,2 @@
+# Shell scripts stay LF, in the working tree (Git Bash on Windows) as in git archive.
+*.sh text eol=lf
